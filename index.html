@@ -994,6 +994,11 @@ document.addEventListener('input', e => {
   if (up !== el.value) { const a = el.selectionStart, b = el.selectionEnd; el.value = up; try { el.setSelectionRange(a, b); } catch (x) { /* not all boxes support it */ } }
 }, true);
 document.addEventListener('input', onField);
+document.addEventListener('input', e => {   // the two take-off weight boxes follow each other
+  const el = e.target; if (!el || (el.id !== 'aKg' && el.id !== 'aLb')) return;
+  const other = $(el.id === 'aKg' ? '#aLb' : '#aKg'); if (!other) return;
+  const v = parseFloat(el.value); other.value = v > 0 ? String(el.id === 'aKg' ? kgToLb(v) : lbToKg(v)) : '';
+});
 document.addEventListener('change', onField);
 
 // ticking an item straight from the To do tab
@@ -1270,8 +1275,8 @@ function garData(job, leg, dir) {
   const arrDate = leg.date && leg.arrive && leg.time ? (leg.arrive < leg.time ? addDaysISO(leg.date, 1) : leg.date) : leg.date;
   return { missing, warn, crew, pax, data: {
     direction: (ukTo || icaoJur(to) === 'NI') ? 'Arrival' : 'Departure', arrPort: to, arrDate, arrTime: leg.arrive, depPort: from, depDate: leg.date, depTime: leg.time,
-    owner: ac ? ac.owner : '', contact: (dir.garSettings || {}).contact || '', reg: ac ? ac.reg : '', type: ac ? ac.type : '', base: ac ? ac.base : '',
-    reason: ac ? ac.reason : 'Short Term Visit', address: (dir.garSettings || {}).address || '', captain: crew[0] ? garText(crew[0].surname, 35) : '' } };
+    owner: operatorOf(dir, ac), contact: (dir.garSettings || {}).contact || '', reg: ac ? ac.reg : '', type: ac ? ac.type : '', base: ac ? ac.base : '',
+    reason: legReason(leg, ac), address: (dir.garSettings || {}).address || '', captain: crew[0] ? garText(crew[0].surname, 35) : '' } };
 }
 
 // Writes the values into the template's own XML so every rule, dropdown and format is kept as the Home Office made it.
@@ -1424,21 +1429,21 @@ function frGarData(job, leg, dir) {
   const dep = localDT(leg.date, leg.time, airportTz(from)), arr = localDT(arrDate, leg.arrive, airportTz(to));
   const frEnd = icaoJur(to) === 'FR' ? to : from;
   return { missing, warn, crew, pax, data: { from, to, dep, arr, depUtc: { date: leg.date, time: leg.time }, arrUtc: { date: arrDate, time: leg.arrive }, frEnd,
-    reg: ac ? ac.reg : '', type: ac ? ac.type : '', owner: ac ? ac.owner : '', contact: (dir.garSettings || {}).contact || '' } };
+    reg: ac ? ac.reg : '', type: ac ? ac.type : '', operator: operatorOf(dir, ac), mtowKg: ac ? ac.mtowKg || '' : '', contact: (dir.garSettings || {}).contact || '' } };
 }
 // One landscape A4 page (a second only if there are very many people). jsPDF's built-in font is Latin-1 only, so accents are flattened.
 function buildFrenchGarPdf(g, JsPDF) {
   const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const L = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '?');
   const d = g.data, W = 297, M = 10;
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.text('CUSTOMS FORM', W / 2, 14, { align: 'center' });
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.text('GENDEC', W / 2, 14, { align: 'center' });
   doc.setFontSize(8.5); doc.setFont('helvetica', 'normal'); doc.text('Flight notice - in case of departure or arrival of aircraft (one form per flight)', W / 2, 19, { align: 'center' });
   doc.setFontSize(7); doc.text('Regulatory reference: Decree of 24 October 2017 on the crossing of frontiers by persons and goods at aerodromes', W - M, 8, { align: 'right' });
   const box = (x, y, w, h, label, value, size) => { doc.setDrawColor(90); doc.setLineWidth(0.2); doc.rect(x, y, w, h);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(90); doc.text(L(label), x + 1.5, y + 3); doc.setTextColor(0);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(size || 10); doc.text(L(value), x + 1.5, y + h - 2.2, { maxWidth: w - 3 }); };
   let y = 23;
-  box(M, y, 138, 10, 'AIRPORT (name and ICAO) in France', d.frEnd); box(M + 139, y, W - 2 * M - 139, 10, 'Send to', '');
+  box(M, y, W - 2 * M, 10, 'AIRPORT (name and ICAO) in France', d.frEnd);
   y += 11;
   // route / date / schedule
   const cols = [M, M + 30, M + 150, M + 195]; const colW = [30, 120, 45, W - M - (M + 195)];
@@ -1452,11 +1457,11 @@ function buildFrenchGarPdf(g, JsPDF) {
     y += 9;
   });
   y += 2;
-  box(M, y, 138, 10, 'Airline', L(d.owner), 9); box(M + 139, y, W - 2 * M - 139, 10, 'Flight number', '', 9); y += 10;
+  box(M, y, 138, 10, 'Operator', L(d.operator), 10); box(M + 139, y, W - 2 * M - 139, 10, 'Maximum take-off weight (MTOW)', weightText(d.mtowKg), 10); y += 10;
   box(M, y, 138, 10, 'Registration', d.reg, 11); box(M + 139, y, W - 2 * M - 139, 10, 'Type of aircraft', d.type, 10); y += 10;
   // type of flight
   doc.setDrawColor(90); doc.rect(M, y, W - 2 * M, 9); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.text('Type of flight', M + 1.5, y + 5.5);
-  [['Private flight', true], ['Business flight', false], ['Freight', false], ['Other:', false]].forEach((o, i) => { const x = M + 40 + i * 55; doc.rect(x, y + 2.5, 4, 4); if (o[1]) { doc.setFont('helvetica', 'bold'); doc.text('X', x + 0.9, y + 5.8); } doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(o[0], x + 6, y + 5.8); doc.setFontSize(7); });
+  [['Private flight', true], ['Commercial flight', false], ['Freight', false], ['Other:', false]].forEach((o, i) => { const x = M + 40 + i * 55; doc.rect(x, y + 2.5, 4, 4); if (o[1]) { doc.setFont('helvetica', 'bold'); doc.text('X', x + 0.9, y + 5.8); } doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(o[0], x + 6, y + 5.8); doc.setFontSize(7); });
   y += 9;
   box(M, y, 138, 11, 'Information on goods carried (nature of the goods, sums, securities and values, goods to be declared)', '', 9);
   box(M + 139, y, W - 2 * M - 139, 11, 'Contact details of the sender (airline or pilot: name, telephone, email)', L(d.contact), 7.5);
@@ -1549,13 +1554,22 @@ function ensureDir() {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const expiryFlag = iso => { if (!iso) return ''; if (iso < todayISO()) return ' <span class="fpstat late">EXPIRED</span>'; const d = new Date(todayISO() + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 7); return iso <= d.toISOString().slice(0, 10) ? ' <span class="fpstat prompt">EXPIRES WITHIN 7 MONTHS</span>' : ''; };
 const personName = p => (p.forenames ? p.forenames + ' ' : '') + p.surname;
+const KG_PER_LB = 0.45359237;
+const kgToLb = kg => Math.round((parseFloat(kg) || 0) / KG_PER_LB), lbToKg = lb => Math.round((parseFloat(lb) || 0) * KG_PER_LB);
+const weightText = kg => { const k = parseFloat(kg); return k > 0 ? Math.round(k).toLocaleString('en-GB') + ' kg (' + kgToLb(k).toLocaleString('en-GB') + ' lb)' : ''; };
+// The operator of an aircraft: its linked client's name, or the older free-text owner
+const operatorOf = (dir, a) => { if (!a) return ''; const c = (dir.clients || []).find(x => x.id === a.clientId); return c ? c.name : (a.owner || ''); };
+const REASONS = ['Short Term Visit', 'Based', 'Maintenance', 'Permanent Import', 'Repair'];
+// Reason for the visit on the GAR: "Based" when the flight ends at the aircraft's base, otherwise "Short Term Visit" – unless the pilot has picked one on the leg.
+const legReason = (l, ac) => REASONS.includes(l.reason) ? l.reason : (ac && ac.base && String(l.to || '').toUpperCase() === String(ac.base).toUpperCase() ? 'Based' : 'Short Term Visit');
 const acLabel = a => a.reg + (a.type ? ' · ' + a.type : '');
 const countryName = c => (COUNTRY_LIST.find(x => x[0] === c) || [c, c])[1];
 // Regulars for the leg's aircraft first, then everyone else (each group A-Z by surname).
 function sortedPeople(role, aircraftId) {
   const all = S.dir.people.filter(p => p.role === role).sort((a, b) => (a.surname + a.forenames).localeCompare(b.surname + b.forenames));
   const reg = aircraftId ? all.filter(p => (p.aircraft || []).includes(aircraftId)) : [];
-  return { regulars: reg, others: all.filter(p => !reg.includes(p)) };
+  const dc = role === 'crew' ? defaultCrew(S.dir) : null, first = list => dc && list.includes(dc) ? [dc].concat(list.filter(p => p !== dc)) : list;   // the default pilot is always first
+  return { regulars: first(reg), others: first(all.filter(p => !reg.includes(p))) };
 }
 function peopleBlock(l, role) {
   const key = role === 'crew' ? 'crewIds' : 'paxIds', label = role === 'crew' ? 'Crew' : 'Passengers';
@@ -1567,8 +1581,8 @@ function peopleBlock(l, role) {
   const chips = chosen.map(p => '<span class="pchip' + (p.tdExpiry && l.date && p.tdExpiry < l.date ? ' bad' : '') + '">' + esc(personName(p)) +
     '<button class="icon xs" data-act="person-del" data-key="' + key + '" data-pid="' + p.id + '" aria-label="Remove ' + esc(personName(p)) + '">✕</button></span>').join('');
   return '<div class="peopleblock"><b>' + label + ' <span class="small">(' + chosen.length + ')</span></b>' +
-    (role === 'crew' && !chosen.length ? '<p class="small">If you add nobody, Russell Anthony Whitbread (Pilot/PIC) is used.</p>' : '') +
-    '<div class="chips">' + (chips || '<span class="small">None added</span>') + '</div>' +
+    '<div class="chips">' + (chips || (role === 'crew' && defaultCrew(S.dir) ? '<span class="pchip">' + esc(personName(defaultCrew(S.dir))) + ' <span class="small">(Pilot/PIC, default)</span></span>' : '<span class="small">None added</span>')) + '</div>' +
+    (role === 'crew' && !chosen.length && defaultCrew(S.dir) ? '<p class="small">Used unless you add someone else.</p>' : '') +
     ((r || o) ? '<select data-addperson="' + key + '" aria-label="Add ' + label.toLowerCase() + '"><option value="">+ Add ' + label.toLowerCase().replace(/s$/, '') + '…</option>' +
       (r ? '<optgroup label="Regulars' + (ac ? ' on ' + esc(ac.reg) : '') + '">' + r + '</optgroup>' : '') +
       (o ? '<optgroup label="' + (r ? 'Everyone else' : 'People') + '">' + o + '</optgroup>' : '') + '</select>' : '<span class="small">' + (chosen.length ? '' : 'No ' + label.toLowerCase() + ' saved yet – add them under People &amp; aircraft.') + '</span>') + '</div>';
@@ -1580,6 +1594,8 @@ function garBox(job, l) {
   return '<div class="garbox"><b>GAR details</b>' +
     '<div class="grid2"><label class="fld"><span>Aircraft</span><select data-f="aircraftId">' + acOpts + '</select></label>' +
     fld('Arrival time (UTC)', 'data-f="arrive"', l.arrive, 'time') + '</div>' +
+    '<label class="fld"><span>Reason for visit (on the GAR)</span><select data-f="reason">' + (() => { const auto = legReason({ to: l.to }, S.dir.aircraft.find(a => a.id === l.aircraftId)); return '<option value="">' + auto + '</option>' + REASONS.filter(r => r !== auto).map(r => '<option' + (l.reason === r ? ' selected' : '') + '>' + r + '</option>').join(''); })() + '</select></label>' +
+    ((() => { const ac = S.dir.aircraft.find(a => a.id === l.aircraftId); return ac && !ac.base ? '<p class="small">Add this aircraft’s base (Setup → Aircraft) so “Based” is picked automatically (until then it is Short Term Visit).</p>' : ''; })()) +
     peopleBlock(l, 'crew') + peopleBlock(l, 'pax') +
     (!nd || nd.uk ? '<button class="btn" data-act="make-gar" data-id="' + l.id + '"' + (g.missing.length ? ' aria-disabled="true"' : '') + '>Create UK GAR file (.xlsx)</button>' +
       (g.missing.length ? '<p class="small">Still needed: ' + esc(g.missing.join('; ')) + '.</p>' : '<p class="small">Ready. The file is the Home Office form, filled in for you to check and submit.</p>') : '') +
@@ -1611,7 +1627,7 @@ function renderDir(app) {
       '<button class="btn primary block" data-act="dir-new" data-kind="person">+ Add a person</button>' +
       '<button class="btn block" data-act="people-pick">Bulk-add from a GAR people file (CSV)</button><input type="file" id="peopleFile" accept=".csv,.tsv,.txt,text/csv" hidden>';
   } else if (view === 'aircraft') {
-    body = (D.aircraft.map(a => '<button class="card plain" data-act="dir-edit" data-kind="aircraft" data-id="' + a.id + '"><b>' + esc(a.reg) + '</b><div class="small">' + esc([a.type, a.base && 'base ' + a.base, a.reason].filter(Boolean).join(' · ')) + '</div></button>').join('') || '<div class="empty">No aircraft yet.</div>') +
+    body = (D.aircraft.map(a => '<button class="card plain" data-act="dir-edit" data-kind="aircraft" data-id="' + a.id + '"><b>' + esc(a.reg) + '</b><div class="small">' + esc([a.type, a.base && 'base ' + a.base].filter(Boolean).join(' · ')) + '</div></button>').join('') || '<div class="empty">No aircraft yet.</div>') +
       '<button class="btn primary block" data-act="dir-new" data-kind="aircraft">+ Add an aircraft</button>';
   } else if (view === 'clients') {
     body = '<p class="small">Who you invoice. Their email address appears in the suggested message you forward to them.</p>' +
@@ -1668,8 +1684,10 @@ function personForm(p) {
 function aircraftForm(a) {
   return '<h2 class="sec">' + (a.id ? 'Edit aircraft' : 'New aircraft') + '</h2>' +
     '<div class="grid2">' + fld('Registration', 'id="aReg" autocapitalize="characters" placeholder="e.g. GABCD (no hyphen)"', a.reg) + fld('Type', 'id="aType" placeholder="e.g. Cirrus SR22"', a.type) + '</div>' +
-    '<div class="grid2">' + fld('Usual base (ICAO)', 'id="aBase" autocapitalize="characters" placeholder="e.g. EGKB"', a.base) + fld('Owner / operator (if not you)', 'id="aOwner"', a.owner) + '</div>' +
-    '<label class="fld"><span>Reason for visit</span><select id="aReason">' + ['Short Term Visit', 'Based', 'Maintenance', 'Permanent Import', 'Repair'].map(r => '<option' + (r === (a.reason || 'Short Term Visit') ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></label>' +
+    '<div class="grid2">' + fld('Base (ICAO airport)', 'id="aBase" autocapitalize="characters" placeholder="e.g. EGKB"', a.base) + '<label class="fld"><span>Client / operator</span><select id="aClient"><option value="">Not linked to a client</option>' + (S.dir.clients || []).map(c => '<option value="' + c.id + '"' + (a.clientId === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></label></div>' +
+    (a.owner && !a.clientId ? fld('Owner (older entry – pick the client above instead)', 'id="aOwner" data-nocaps', a.owner) : '') +
+    '<div class="grid2">' + fld('Max take-off weight (kg)', 'id="aKg" data-nocaps inputmode="decimal" placeholder="e.g. 1633"', a.mtowKg ? Math.round(a.mtowKg) : '') + fld('Max take-off weight (lb)', 'id="aLb" data-nocaps inputmode="decimal" placeholder="e.g. 3600"', a.mtowKg ? kgToLb(a.mtowKg) : '') + '</div>' +
+    '<p class="small">Type either weight and the other is worked out.</p>' +
     '<p class="small" id="dirErr"></p>' +
     '<button class="btn primary block" data-act="dir-save" data-kind="aircraft">Save</button><button class="btn block" data-act="dir-cancel">Cancel</button>' +
     (a.id ? '<button class="btn danger block" data-act="dir-delete" data-kind="aircraft" data-id="' + a.id + '">Delete this aircraft</button>' : '');
@@ -1693,7 +1711,7 @@ async function dirSave(kind) {
       const saved = await busy(() => api('saveClient', rec));
       S.dir.clients = (S.dir.clients || []).filter(c => c.id !== saved.id).concat(saved);
     } else {
-      const rec = Object.assign({}, S.dirEdit.rec, { reg: val('aReg'), type: val('aType'), base: val('aBase'), owner: val('aOwner'), reason: val('aReason') });
+      const rec = Object.assign({}, S.dirEdit.rec, { reg: val('aReg'), type: val('aType'), base: val('aBase'), owner: val('aOwner') || (S.dirEdit.rec.clientId === val('aClient') ? S.dirEdit.rec.owner || '' : ''), clientId: val('aClient'), mtowKg: val('aKg') });
       if (!rec.reg.trim()) { err.textContent = 'A registration is needed.'; return; }
       const saved = await busy(() => api('saveAircraft', rec));
       S.dir.aircraft = S.dir.aircraft.filter(a => a.id !== saved.id).concat(saved);
@@ -2213,7 +2231,7 @@ async function importGo() {
   S.imp = null; S.openId = null; S.tab = 'active'; render();
   toast('Imported ' + done + ' job' + (done === 1 ? '' : 's') + ' – confirmed ones are on your calendar', '');
 }
-if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, defaultCrew, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
+if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.addperson && el.value && S.openId) {            // add a crew member / passenger to a leg
