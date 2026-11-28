@@ -326,7 +326,14 @@ function icaoJur(code) {
 function garNeeds(l) {
   const a = icaoJur(l.from), b = icaoJur(l.to);
   if (!a || !b) return null;
-  return { uk: (a === 'UK') !== (b === 'UK'), fr: (a === 'FR') !== (b === 'FR') };
+  const isl = j => j === 'NI' || j === 'CI' || j === 'IOM';
+  // exactly one end in the UK, or a flight between two different islands / Northern Ireland (Jersey to Northern Ireland, Guernsey to the Isle of Man...)
+  return { uk: (a === 'UK') !== (b === 'UK') || (isl(a) && isl(b) && a !== b), fr: (a === 'FR') !== (b === 'FR') };
+}
+// The crew member used when none is chosen: Russell Anthony Whitbread (Pilot/PIC) if he is in the list, otherwise the first crew member.
+function defaultCrew(dir) {
+  const crew = (dir.people || []).filter(p => p.role === 'crew');
+  return crew.find(p => /^WHITBREAD$/i.test(String(p.surname || '').trim()) && /^RUSSELL/i.test(String(p.forenames || '').trim())) || crew[0] || null;
 }
 // The GAR steps of a leg: [{ kind, field, label }]. With the airports unknown there is one generic "GAR submitted"; with a flight that needs none there are none.
 function garSteps(l) {
@@ -1066,6 +1073,7 @@ const actions = {
     const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.closest('[data-list]').dataset.id); if (!l) return;
     l[t.dataset.key] = (l[t.dataset.key] || []).filter(id => id !== t.dataset.pid); scheduleSave(j.id, 250); render();
   },
+  'make-gar-fr'(t) { const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.dataset.id); if (l) downloadFrenchGar(j, l); },
   'make-gar'(t) { const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.dataset.id); if (l) downloadGar(j, l); },
   'import-open'() { S.imp = null; S.openId = 'import'; window.scrollTo(0, 0); render(); },
   'import-close'() { S.imp = null; S.openId = null; render(); },
@@ -1240,12 +1248,12 @@ function garData(job, leg, dir) {
   const ac = (dir.aircraft || []).find(a => a.id === leg.aircraftId);
   const byId = id => (dir.people || []).find(p => p.id === id);
   let crew = (leg.crewIds || []).map(byId).filter(Boolean);
-  if (!crew.length) crew = (dir.people || []).filter(p => p.role === 'crew').slice(0, 1);       // default: the pilot
+  if (!crew.length) { const dc = defaultCrew(dir); crew = dc ? [dc] : []; }       // default: Russell Anthony Whitbread, Pilot/PIC
   const pax = (leg.paxIds || []).map(byId).filter(Boolean);
   const needs = garNeeds({ from: from, to: to });
   const ukFrom = icaoJur(from) === 'UK', ukTo = icaoJur(to) === 'UK';
   if (!/^[A-Z]{4}$/.test(from) || !/^[A-Z]{4}$/.test(to)) missing.push('From and To airports');
-  else if (needs && !needs.uk) missing.push('a UK GAR is only needed when one end of the flight is in the UK (Northern Ireland, Jersey, Guernsey and the Isle of Man count as outside the UK)');
+  else if (needs && !needs.uk) missing.push('a UK GAR is only needed when one end of the flight is in the UK, or it is between Northern Ireland, Jersey, Guernsey and the Isle of Man');
   if (!leg.date) missing.push('departure date');
   if (!leg.time) missing.push('departure time (UTC)');
   if (!leg.arrive) missing.push('arrival time (UTC)');
@@ -1261,7 +1269,7 @@ function garData(job, leg, dir) {
   if (!(dir.garSettings && dir.garSettings.contact)) warn.push('No responsible-person contact set (People & aircraft → GAR details).');
   const arrDate = leg.date && leg.arrive && leg.time ? (leg.arrive < leg.time ? addDaysISO(leg.date, 1) : leg.date) : leg.date;
   return { missing, warn, crew, pax, data: {
-    direction: ukTo ? 'Arrival' : 'Departure', arrPort: to, arrDate, arrTime: leg.arrive, depPort: from, depDate: leg.date, depTime: leg.time,
+    direction: (ukTo || icaoJur(to) === 'NI') ? 'Arrival' : 'Departure', arrPort: to, arrDate, arrTime: leg.arrive, depPort: from, depDate: leg.date, depTime: leg.time,
     owner: ac ? ac.owner : '', contact: (dir.garSettings || {}).contact || '', reg: ac ? ac.reg : '', type: ac ? ac.type : '', base: ac ? ac.base : '',
     reason: ac ? ac.reason : 'Short Term Visit', address: (dir.garSettings || {}).address || '', captain: crew[0] ? garText(crew[0].surname, 35) : '' } };
 }
@@ -1378,6 +1386,111 @@ async function makeInvoiceXlsx(inv) {
 const loadLib = (url, name) => window[name] ? Promise.resolve() : new Promise((ok, fail) => {
   const s = document.createElement('script'); s.src = url; s.onload = ok; s.onerror = () => fail(new Error('Couldn’t load a helper library – check your connection and try again.')); document.head.appendChild(s);
 });
+const JSPDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+// Local time at an airport from its UTC time: France = Paris, UK/Jersey/Guernsey/IOM/NI = London, Ireland = Dublin, anywhere else is left in UTC.
+function airportTz(code) {
+  const c = String(code || '').toUpperCase(), j = icaoJur(c);
+  return j === 'FR' ? 'Europe/Paris' : (j === 'UK' || j === 'NI' || j === 'CI' || j === 'IOM') ? 'Europe/London' : c.startsWith('EI') ? 'Europe/Dublin' : 'UTC';
+}
+const JUR_NAME = { UK: 'United Kingdom', NI: 'Northern Ireland', CI: 'Channel Islands', IOM: 'Isle of Man', FR: 'France' };
+function localDT(iso, hhmm, tz) {
+  if (!iso || !/^\d{2}:\d{2}$/.test(hhmm || '')) return { date: iso || '', time: hhmm || '', tz: 'UTC' };
+  const d = new Date(Date.parse(iso + 'T' + hhmm + ':00Z'));
+  const p = {}; new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).forEach(x => { p[x.type] = x.value; });
+  return { date: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute, tz };
+}
+// What the French customs form needs (same inputs as the UK GAR, but no UK rule and no document-expiry blocking)
+function frGarData(job, leg, dir) {
+  const missing = [], warn = [];
+  const from = (leg.from || '').toUpperCase(), to = (leg.to || '').toUpperCase();
+  const ac = (dir.aircraft || []).find(a => a.id === leg.aircraftId);
+  const byId = id => (dir.people || []).find(p => p.id === id);
+  let crew = (leg.crewIds || []).map(byId).filter(Boolean);
+  if (!crew.length) { const dc = defaultCrew(dir); crew = dc ? [dc] : []; }
+  const pax = (leg.paxIds || []).map(byId).filter(Boolean);
+  if (!/^[A-Z]{4}$/.test(from) || !/^[A-Z]{4}$/.test(to)) missing.push('From and To airports');
+  else if (!garNeeds({ from, to }).fr) missing.push('a French GAR is only needed when one end of the flight is in France');
+  if (!leg.date) missing.push('departure date'); if (!leg.time) missing.push('departure time (UTC)'); if (!leg.arrive) missing.push('arrival time (UTC)');
+  if (!ac) missing.push('aircraft'); if (!crew.length) missing.push('at least one crew member');
+  if (crew.length + pax.length > 30) missing.push('no more than 30 people');
+  [...crew, ...pax].forEach(p => {
+    const nm = garText(p.forenames + ' ' + p.surname, 60);
+    if (!p.surname) missing.push('a person with no surname');
+    if (!p.nationality || !p.tdNumber) warn.push(nm + ': nationality / document number missing.');
+    if (p.tdExpiry && leg.date && p.tdExpiry < leg.date) warn.push(nm + '’s travel document expires before this flight.');
+  });
+  if (!(dir.garSettings && dir.garSettings.contact)) warn.push('No contact set (People & aircraft → GAR details), so the sender box is blank.');
+  const arrDate = leg.date && leg.arrive && leg.time ? (leg.arrive < leg.time ? addDaysISO(leg.date, 1) : leg.date) : leg.date;
+  const dep = localDT(leg.date, leg.time, airportTz(from)), arr = localDT(arrDate, leg.arrive, airportTz(to));
+  const frEnd = icaoJur(to) === 'FR' ? to : from;
+  return { missing, warn, crew, pax, data: { from, to, dep, arr, depUtc: { date: leg.date, time: leg.time }, arrUtc: { date: arrDate, time: leg.arrive }, frEnd,
+    reg: ac ? ac.reg : '', type: ac ? ac.type : '', owner: ac ? ac.owner : '', contact: (dir.garSettings || {}).contact || '' } };
+}
+// One landscape A4 page (a second only if there are very many people). jsPDF's built-in font is Latin-1 only, so accents are flattened.
+function buildFrenchGarPdf(g, JsPDF) {
+  const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const L = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '?');
+  const d = g.data, W = 297, M = 10;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.text('CUSTOMS FORM', W / 2, 14, { align: 'center' });
+  doc.setFontSize(8.5); doc.setFont('helvetica', 'normal'); doc.text('Flight notice - in case of departure or arrival of aircraft (one form per flight)', W / 2, 19, { align: 'center' });
+  doc.setFontSize(7); doc.text('Regulatory reference: Decree of 24 October 2017 on the crossing of frontiers by persons and goods at aerodromes', W - M, 8, { align: 'right' });
+  const box = (x, y, w, h, label, value, size) => { doc.setDrawColor(90); doc.setLineWidth(0.2); doc.rect(x, y, w, h);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(90); doc.text(L(label), x + 1.5, y + 3); doc.setTextColor(0);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(size || 10); doc.text(L(value), x + 1.5, y + h - 2.2, { maxWidth: w - 3 }); };
+  let y = 23;
+  box(M, y, 138, 10, 'AIRPORT (name and ICAO) in France', d.frEnd); box(M + 139, y, W - 2 * M - 139, 10, 'Send to', '');
+  y += 11;
+  // route / date / schedule
+  const cols = [M, M + 30, M + 150, M + 195]; const colW = [30, 120, 45, W - M - (M + 195)];
+  ['', 'Route (aerodrome, ICAO, country)', 'Date (local)', 'Schedule (local time)'].forEach((h, i) => { doc.setFillColor(235); doc.rect(cols[i], y, colW[i], 6, 'FD'); doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.text(L(h), cols[i] + 1.5, y + 4); });
+  y += 6;
+  const jn = c => JUR_NAME[icaoJur(c)] || 'other country';
+  const fmt = iso => iso ? iso.split('-').reverse().join('/') : '';
+  [['Departure', d.from, d.dep, d.depUtc], ['Arrival', d.to, d.arr, d.arrUtc]].forEach(r => {
+    [r[0], r[1] + '  -  ' + jn(r[1]), fmt(r[2].date), r[2].time + (r[2].tz === 'UTC' ? ' UTC' : '  (' + r[3].time + ' UTC)')].forEach((v, i) => {
+      doc.setDrawColor(90); doc.rect(cols[i], y, colW[i], 9); doc.setFont('helvetica', i === 0 ? 'bold' : 'normal'); doc.setFontSize(i === 0 ? 9 : 10); doc.text(L(v), cols[i] + 1.5, y + 6, { maxWidth: colW[i] - 3 }); });
+    y += 9;
+  });
+  y += 2;
+  box(M, y, 138, 10, 'Airline', L(d.owner), 9); box(M + 139, y, W - 2 * M - 139, 10, 'Flight number', '', 9); y += 10;
+  box(M, y, 138, 10, 'Registration', d.reg, 11); box(M + 139, y, W - 2 * M - 139, 10, 'Type of aircraft', d.type, 10); y += 10;
+  // type of flight
+  doc.setDrawColor(90); doc.rect(M, y, W - 2 * M, 9); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.text('Type of flight', M + 1.5, y + 5.5);
+  [['Private flight', true], ['Business flight', false], ['Freight', false], ['Other:', false]].forEach((o, i) => { const x = M + 40 + i * 55; doc.rect(x, y + 2.5, 4, 4); if (o[1]) { doc.setFont('helvetica', 'bold'); doc.text('X', x + 0.9, y + 5.8); } doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(o[0], x + 6, y + 5.8); doc.setFontSize(7); });
+  y += 9;
+  box(M, y, 138, 11, 'Information on goods carried (nature of the goods, sums, securities and values, goods to be declared)', '', 9);
+  box(M + 139, y, W - 2 * M - 139, 11, 'Contact details of the sender (airline or pilot: name, telephone, email)', L(d.contact), 7.5);
+  y += 12;
+  // people table
+  const people = g.crew.map((p, i) => ({ s: i === 0 ? 'Pilot/PIC' : 'Crew', p })).concat(g.pax.map(p => ({ s: 'Pax', p })));
+  const pc = [['Status', 18], ['Surname', 42], ['First name(s)', 46], ['Sex', 10], ['Date of birth', 22], ['Place of birth', 36], ['Nationality', 20], ['Document', 20], ['Passport / ID number', 34], ['Expiry', 3]];
+  pc[9][1] = W - 2 * M - pc.slice(0, 9).reduce((t, c) => t + c[1], 0);
+  const avail = 210 - M - 8 - y - 6, rh = Math.max(3.9, Math.min(7, avail / Math.max(1, people.length))), fs = rh < 5 ? 6.5 : rh < 6 ? 7.5 : 8.5;
+  const head = () => { let x = M; pc.forEach(c => { doc.setFillColor(235); doc.setDrawColor(90); doc.rect(x, y, c[1], 6, 'FD'); doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.text(c[0], x + 1.2, y + 4); x += c[1]; }); y += 6; };
+  head();
+  people.forEach(r => {
+    if (y + rh > 210 - M - 4) { doc.addPage(); y = M; head(); }
+    const p = r.p, v = [r.s, p.surname, p.forenames, p.sex === 'Male' ? 'M' : p.sex === 'Female' ? 'F' : '', fmt(p.dob), p.pob, p.nationality, p.tdType === 'Other' ? (p.tdOther || 'Other') : (p.tdType || 'Passport'), p.tdNumber, fmt(p.tdExpiry)];
+    let x = M; pc.forEach((c, i) => { doc.setDrawColor(150); doc.rect(x, y, c[1], rh); doc.setFont('helvetica', i === 0 ? 'bold' : 'normal'); doc.setFontSize(fs); doc.text(L(v[i]), x + 1.2, y + rh / 2 + fs * 0.17, { maxWidth: c[1] - 2 }); x += c[1]; }); y += rh;
+  });
+  doc.setFontSize(6.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(90);
+  doc.text('Prepared from the pilot jobs app - check before sending. Times are local at each airport (UTC in brackets where shown).', M, 210 - 6);
+  return doc.output('arraybuffer');
+}
+async function downloadFrenchGar(job, leg) {
+  const g = frGarData(job, leg, S.dir);
+  if (g.missing.length) { toast('Not ready: ' + g.missing[0] + (g.missing.length > 1 ? ' (+' + (g.missing.length - 1) + ' more)' : ''), 'err'); return; }
+  await busy(async () => {
+    try {
+      await loadLib(JSPDF_URL, 'jspdf');
+      const bytes = buildFrenchGarPdf(g, window.jspdf.jsPDF);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      a.download = 'French_GAR_' + (g.data.reg || 'aircraft') + '_' + g.data.from + '-' + g.data.to + '_' + g.data.depUtc.date + '.pdf';
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast(g.warn.length ? 'French GAR created. Check: ' + g.warn[0] : 'French GAR (PDF) created – check it, then send it as you normally do', g.warn.length ? 'err' : '');
+    } catch (e) { toast(e.message || String(e), 'err'); }
+  });
+}
 async function downloadGar(job, leg) {
   const g = garData(job, leg, S.dir);
   if (g.missing.length) { toast('Not ready: ' + g.missing[0] + (g.missing.length > 1 ? ' (+' + (g.missing.length - 1) + ' more)' : ''), 'err'); return; }
@@ -1454,7 +1567,7 @@ function peopleBlock(l, role) {
   const chips = chosen.map(p => '<span class="pchip' + (p.tdExpiry && l.date && p.tdExpiry < l.date ? ' bad' : '') + '">' + esc(personName(p)) +
     '<button class="icon xs" data-act="person-del" data-key="' + key + '" data-pid="' + p.id + '" aria-label="Remove ' + esc(personName(p)) + '">✕</button></span>').join('');
   return '<div class="peopleblock"><b>' + label + ' <span class="small">(' + chosen.length + ')</span></b>' +
-    (role === 'crew' && !chosen.length ? '<p class="small">If you add nobody, the first crew member in your list is used.</p>' : '') +
+    (role === 'crew' && !chosen.length ? '<p class="small">If you add nobody, Russell Anthony Whitbread (Pilot/PIC) is used.</p>' : '') +
     '<div class="chips">' + (chips || '<span class="small">None added</span>') + '</div>' +
     ((r || o) ? '<select data-addperson="' + key + '" aria-label="Add ' + label.toLowerCase() + '"><option value="">+ Add ' + label.toLowerCase().replace(/s$/, '') + '…</option>' +
       (r ? '<optgroup label="Regulars' + (ac ? ' on ' + esc(ac.reg) : '') + '">' + r + '</optgroup>' : '') +
@@ -1462,14 +1575,16 @@ function peopleBlock(l, role) {
 }
 function garBox(job, l) {
   if (!S.dir.loaded) { ensureDir(); return '<div class="garbox"><p class="small">' + (S.dir.error ? 'Couldn’t load people and aircraft: ' + esc(S.dir.error) + ' <button class="linkbtn" data-act="dir-retry">Try again</button>' : 'Loading people and aircraft…') + '</p></div>'; }
-  const g = garData(job, l, S.dir);
+  const g = garData(job, l, S.dir), nd = garNeeds(l), fg = nd && nd.fr ? frGarData(job, l, S.dir) : null;
   const acOpts = '<option value="">Choose aircraft…</option>' + S.dir.aircraft.map(a => '<option value="' + a.id + '"' + (l.aircraftId === a.id ? ' selected' : '') + '>' + esc(acLabel(a)) + '</option>').join('');
   return '<div class="garbox"><b>GAR details</b>' +
     '<div class="grid2"><label class="fld"><span>Aircraft</span><select data-f="aircraftId">' + acOpts + '</select></label>' +
     fld('Arrival time (UTC)', 'data-f="arrive"', l.arrive, 'time') + '</div>' +
     peopleBlock(l, 'crew') + peopleBlock(l, 'pax') +
-    '<button class="btn" data-act="make-gar" data-id="' + l.id + '"' + (g.missing.length ? ' aria-disabled="true"' : '') + '>Create GAR file (.xlsx)</button>' +
-    (g.missing.length ? '<p class="small">Still needed: ' + esc(g.missing.join('; ')) + '.</p>' : '<p class="small">Ready. The file is the Home Office form, filled in for you to check and submit.</p>') +
+    (!nd || nd.uk ? '<button class="btn" data-act="make-gar" data-id="' + l.id + '"' + (g.missing.length ? ' aria-disabled="true"' : '') + '>Create UK GAR file (.xlsx)</button>' +
+      (g.missing.length ? '<p class="small">Still needed: ' + esc(g.missing.join('; ')) + '.</p>' : '<p class="small">Ready. The file is the Home Office form, filled in for you to check and submit.</p>') : '') +
+    (nd && nd.fr ? '<button class="btn" data-act="make-gar-fr" data-id="' + l.id + '"' + (fg.missing.length ? ' aria-disabled="true"' : '') + '>Create French GAR (PDF)</button>' +
+      (fg.missing.length ? '<p class="small">Still needed for the French GAR: ' + esc(fg.missing.join('; ')) + '.</p>' : '<p class="small">Ready. A one-page customs form with the flight, aircraft and everyone on board, for you to check and send.</p>') : '') +
     '</div>';
 }
 
@@ -1710,7 +1825,7 @@ function workDays(j) {
 }
 function newInvoiceFor(j) {
   const c = clientOf(j && j.clientId), rate = (c && c.rate) || '';
-  const e = { id: '', jobId: j ? j.id : '', jobTitle: j ? jobTitle(j) : '', clientId: (j && j.clientId) || '', issueDate: todayISO(), dueDate: '', status: 'draft', number: '', notes: '',
+  const e = { id: '', jobId: j ? j.id : '', jobIds: j ? [j.id] : [], jobTitle: j ? jobTitle(j) : '', clientId: (j && j.clientId) || '', issueDate: todayISO(), dueDate: '', status: 'draft', number: '', notes: '',
     lines: (j ? workDays(j) : ['']).map(d => ({ auto: !!rate, desc: INVOICE_LINE_DESC, date: d, qty: 1, rate: rate })), expenses: [] };
   return e;
 }
@@ -1733,7 +1848,7 @@ function invoicesHTML() {
 }
 // the "Invoices" box on a job
 function jobInvoiceBox(j) {
-  const mine = (S.invoices || []).filter(i => i.jobId === j.id);
+  const mine = (S.invoices || []).filter(i => i.jobId === j.id || (i.jobIds || []).includes(j.id));
   const noClients = S.dir.loaded && !(S.dir.clients || []).length;
   return '<div class="sect"><h3>' + INV_ICON + ' Invoice</h3>' + (mine.map(invRow).join('') || '<p class="small">No invoice yet for this job.</p>') +
     '<button class="btn" data-act="inv-new" data-job="' + j.id + '">Create invoice for this job</button>' +
@@ -1773,6 +1888,8 @@ function renderInvoice(app) {
         '<div class="fld"><span>Amount</span><div class="amt" data-amt>' + money((parseFloat(l.qty) || 0) * (parseFloat(l.rate) || 0)) + '</div></div></div>' +
         '<button class="linkbtn" data-act="inv-rm" data-k="lines" data-i="' + k + '">Remove</button></div>').join('') +
       '<button class="btn" data-act="inv-add" data-k="lines">+ Add a fee line</button>' +
+      (dis ? '' : (() => { const inc = e.jobIds || [e.jobId], opts = S.active.concat(S.archive).filter(x => x.status !== 'cancelled' && !inc.includes(x.id)).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+        return opts.length ? '<label class="fld"><span>This invoice can cover several jobs</span><select data-ivaddjob><option value="">+ Add the days of another job…</option>' + opts.map(x => '<option value="' + x.id + '">' + esc(jobTitle(x) + (x.startDate ? ' (' + fmtDate(x.startDate) + ')' : '')) + '</option>').join('') + '</select></label>' : ''; })()) +
       '<h3>Expenses passed on to the client</h3>' + e.expenses.map((x, k) => '<div class="ivrow" data-k="expenses" data-i="' + k + '">' + fld('What for', 'data-nocaps data-iv="desc"', x.desc) + fld('Date', 'data-iv="date"', x.date || '', 'date') +
         '<div class="grid2">' + fld('Amount £', 'data-iv="amount" inputmode="decimal"', x.amount) + '<div class="fld"><span>&nbsp;</span><button class="linkbtn" data-act="inv-rm" data-k="expenses" data-i="' + k + '">Remove</button></div></div></div>').join('') +
       '<button class="btn" data-act="inv-add" data-k="expenses">+ Add an expense</button>' +
@@ -1813,10 +1930,22 @@ document.addEventListener('input', e => {
     S.invEdit.lines.forEach(l => { if (l.auto || !l.rate) { l.rate = r; l.auto = !!r; } }); render();
   }
 });
-document.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.iv === 'clientId' && S.invEdit) render(); });
+document.addEventListener('change', e => {
+  if (e.target.dataset && 'ivaddjob' in e.target.dataset && S.invEdit && e.target.value) {
+    const j = findJob(e.target.value), ev = S.invEdit; if (!j) return;
+    const rate = ((clientOf(ev.clientId) || {}).rate) || '';
+    ev.jobIds = (ev.jobIds || (ev.jobId ? [ev.jobId] : [])).concat(j.id);
+    if (!ev.jobId) ev.jobId = j.id;
+    ev.jobTitle = ev.jobIds.map(id => { const x = findJob(id); return x ? jobTitle(x) : ''; }).filter(Boolean).join(' + ').slice(0, 120);
+    if (!ev.clientId && j.clientId) ev.clientId = j.clientId;
+    const blank = ev.lines.length === 1 && !(ev.lines[0].desc || '').trim() && !(ev.lines[0].date || '') && !parseFloat(ev.lines[0].rate);
+    const add = workDays(j).map(d => ({ auto: !!rate, desc: INVOICE_LINE_DESC, date: d, qty: 1, rate: rate }));
+    ev.lines = (blank ? [] : ev.lines).concat(add).slice(0, 30); render(); return;
+  }
+  if (e.target.dataset && e.target.dataset.iv === 'clientId' && S.invEdit) render(); });
 function invPayload() {
   const e = S.invEdit;
-  return { id: e.id, jobId: e.jobId, jobTitle: e.jobTitle, clientId: e.clientId, issueDate: e.issueDate, dueDate: e.dueDate, notes: e.notes,
+  return { id: e.id, jobId: e.jobId, jobIds: e.jobIds || (e.jobId ? [e.jobId] : []), jobTitle: e.jobTitle, clientId: e.clientId, issueDate: e.issueDate, dueDate: e.dueDate, notes: e.notes,
     lines: e.lines.filter(l => (l.desc || '').trim() || parseFloat(l.qty) * parseFloat(l.rate)), expenses: e.expenses.filter(x => (x.desc || '').trim() || parseFloat(x.amount)) };
 }
 const copy = o => JSON.parse(JSON.stringify(o));
@@ -2084,7 +2213,7 @@ async function importGo() {
   S.imp = null; S.openId = null; S.tab = 'active'; render();
   toast('Imported ' + done + ' job' + (done === 1 ? '' : 's') + ' – confirmed ones are on your calendar', '');
 }
-if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
+if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, defaultCrew, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.addperson && el.value && S.openId) {            // add a crew member / passenger to a leg
