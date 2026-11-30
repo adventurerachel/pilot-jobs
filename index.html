@@ -62,6 +62,7 @@ h3{font-size:1rem;margin:0 0 6px}
 .dot.tentative{background:var(--tent)} .dot.confirmed{background:var(--conf)}
 .small{font-size:.9rem;color:var(--muted)}
 .warn{color:var(--warn);font-weight:600}
+.logrow{border-bottom:1px solid var(--line,#ddd);padding:6px 2px;font-size:.9rem;word-break:break-word}.logrow.bad{color:var(--warn)}
 .ftime{color:var(--primary);font-weight:700;margin-left:4px}.nreq{display:flex;align-items:center;gap:8px;font-size:.95rem;padding:2px 4px 10px 12px;min-height:36px}.nreq input{width:22px;height:22px}
 .bar{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;
   justify-content:space-between;gap:10px;padding:12px 0 10px;border-bottom:1px solid var(--line)}
@@ -706,7 +707,7 @@ function renderList(app) {
     '<div class="tab ' + (S.tab === 'inv' ? 'on' : '') + '" data-act="tab" data-tab="inv">Invoices' + (unpaidCount ? ' (' + unpaidCount + ')' : '') + '</div></nav>' +
     '<main>' + (S.tab === 'archive' || S.tab === 'inv' ? '' : alertBanner()) + body +
     (S.tab === 'active' ? '<p class="foot"><button class="linkbtn" data-act="dir-open">\u2699 Setup (people, aircraft, clients, invoicing)</button> \u00B7 <button class="linkbtn" data-act="import-open">Import jobs from a spreadsheet</button></p>' : '') + '</main>' +
-    (window.PILOT_MOCK ? '' : '<p class="foot"><button class="linkbtn" data-act="disconnect">Disconnect this device</button></p>');
+    '<p class="foot small">Version ' + APP_VERSION + '</p>' + (window.PILOT_MOCK ? '' : '<p class="foot"><button class="linkbtn" data-act="disconnect">Disconnect this device</button></p>');
 }
 
 // ---------- rendering: detail ----------
@@ -1065,7 +1066,13 @@ const actions = {
   'save-new'() { saveDraft(); },
   'dir-open'() { S.openId = 'dir'; S.dirEdit = null; window.scrollTo(0, 0); render(); },
   'dir-close'() { S.openId = null; S.dirEdit = null; render(); },
-  'dir-tab'(t) { S.dirView = t.dataset.view; S.dirEdit = null; render(); },
+  'dir-tab'(t) { S.dirView = t.dataset.view; S.dirEdit = null; if (S.dirView === 'log') loadLog(); render(); },
+  'log-refresh'() { loadLog(); },
+  'log-copy'() {
+    const L = S.logData; if (!L || !L.rows) { toast('The log hasn’t loaded yet', 'err'); return; }
+    const txt = ['Pilot Jobs support info', 'Page version ' + APP_VERSION + ' / script version ' + L.version, 'Browser: ' + navigator.userAgent, 'Time zone: ' + (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), '', 'Latest log rows (newest first):', logLines(L.rows.slice(0, 60))].join('\n');
+    copyText(txt).then(ok => toast(ok ? 'Copied – paste it into your message to Claude' : 'Couldn’t copy automatically – select the text on screen and copy it', ok ? '' : 'err'));
+  },
   'dir-retry'() { S.dir.error = ''; S.dir.loaded = false; ensureDir(); render(); },
   'dir-new'(t) { S.dirEdit = { kind: t.dataset.kind, rec: t.dataset.kind === 'client' ? {} : t.dataset.kind === 'person' ? { role: S.dir.people.some(p => p.role === 'crew') ? 'passenger' : 'crew' } : {} }; render(); },
   'dir-edit'(t) { const list = t.dataset.kind === 'person' ? S.dir.people : t.dataset.kind === 'client' ? S.dir.clients : S.dir.aircraft; S.dirEdit = { kind: t.dataset.kind, rec: JSON.parse(JSON.stringify(list.find(x => x.id === t.dataset.id))) }; render(); },
@@ -1594,6 +1601,21 @@ function ensureDir() {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const expiryFlag = iso => { if (!iso) return ''; if (iso < todayISO()) return ' <span class="fpstat late">EXPIRED</span>'; const d = new Date(todayISO() + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 7); return iso <= d.toISOString().slice(0, 10) ? ' <span class="fpstat prompt">EXPIRES WITHIN 7 MONTHS</span>' : ''; };
 const personName = p => (p.forenames ? p.forenames + ' ' : '') + p.surname;
+const APP_VERSION = '2026.12.01';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); return true; } catch (e) { /* older browser: fall back below */ }
+  try { const ta = document.createElement('textarea'); ta.value = s; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
+}
+// Errors in the page itself are sent to the Log tab too (a few per visit, so a loop can't flood it).
+let pageErrorsSent = 0;
+function reportPageError(msg) {
+  if (window.PILOT_MOCK || pageErrorsSent >= 5 || !msg) return;
+  pageErrorsSent++;
+  try { api('logClientError', String(msg).slice(0, 400) + ' @' + APP_VERSION).catch(() => {}); } catch (e) { /* nothing more to do */ }
+}
+window.addEventListener('error', e => reportPageError((e && e.message) + (e && e.filename ? ' (' + String(e.filename).split('/').pop() + ':' + e.lineno + ')' : '')));
+window.addEventListener('unhandledrejection', e => reportPageError('Unhandled: ' + (e && e.reason && e.reason.message || e && e.reason)));
+const logLines = rows => rows.map(r => r.join(' | ')).join('\n');
 const KG_PER_LB = 0.45359237;
 const kgToLb = kg => Math.round((parseFloat(kg) || 0) / KG_PER_LB), lbToKg = lb => Math.round((parseFloat(lb) || 0) * KG_PER_LB);
 const weightText = kg => { const k = parseFloat(kg); return k > 0 ? Math.round(k).toLocaleString('en-GB') + ' kg (' + kgToLb(k).toLocaleString('en-GB') + ' lb)' : ''; };
@@ -1653,11 +1675,17 @@ function garBox(job, l) {
     '</div>';
 }
 
+async function loadLog() {
+  S.logData = null; render();
+  try { const r = await api('getLog', 150); S.logData = { version: r.version, rows: r.rows || [] }; }
+  catch (e) { S.logData = { error: 'Couldn’t load the log: ' + (e && e.message || e) + (/bad_request/.test(String(e && e.message)) ? ' (update Code.gs first)' : '') }; }
+  render();
+}
 function renderDir(app) {
   ensureDir();
   const D = S.dir, view = S.dirView;
   const head = '<header class="bar"><button class="btn ghost" data-act="dir-close">← Jobs</button><b>Setup</b></header>';
-  const tabs = '<nav class="tabs sub">' + [['people', 'People'], ['aircraft', 'Aircraft'], ['settings', 'GAR'], ['clients', 'Clients'], ['biz', 'Invoicing']].map(t =>
+  const tabs = '<nav class="tabs sub">' + [['people', 'People'], ['aircraft', 'Aircraft'], ['settings', 'GAR'], ['clients', 'Clients'], ['biz', 'Invoicing'], ['log', 'Log']].map(t =>
     '<div class="tab ' + (view === t[0] ? 'on' : '') + '" data-act="dir-tab" data-view="' + t[0] + '">' + t[1] + '</div>').join('') + '</nav>';
   let body = '';
   if (!D.loaded) body = D.error ? '<p class="fpstat late">' + esc(D.error) + ' <button class="linkbtn" data-act="dir-retry">Try again</button></p>' : '<p class="small">Loading…</p>';
@@ -1685,6 +1713,13 @@ function renderDir(app) {
       '<button class="btn primary block" data-act="dir-new" data-kind="client">+ Add a client</button>';
   } else if (view === 'biz') {
     body = bizForm(D.business || {});
+  } else if (view === 'log') {
+    const L = S.logData;
+    body = '<p class="small">What the app has done, newest first: every save, and every calendar event made, changed or removed, with the exact times sent to Google Calendar. If something looks wrong, tap <b>Copy for support</b> and paste it to Claude.</p>' +
+      '<p class="small">Page version <b>' + APP_VERSION + '</b>' + (L && L.version ? ' · Script version <b>' + esc(L.version) + '</b>' + (L.version !== APP_VERSION ? ' <span class="warn">– these differ: update both Code.gs and index.html</span>' : '') : '') + '</p>' +
+      '<div class="actions"><button class="btn primary" data-act="log-copy">Copy for support</button><button class="btn" data-act="log-refresh">Refresh</button></div>' +
+      (!L ? '<p class="small">Loading…</p>' : L.error ? '<p class="fpstat late">' + esc(L.error) + '</p>' : !L.rows.length ? '<div class="empty">Nothing logged yet.</div>' :
+        L.rows.slice(0, 150).map(r => '<div class="logrow' + (/ERROR|error/.test(r[2]) ? ' bad' : '') + '"><div class="small"><b>' + esc(r[0]) + '</b> · ' + esc(r[2]) + (r[3] ? ' · ' + esc(r[3]) : '') + '</div><div>' + esc(r[4]) + '</div></div>').join(''));
   } else {
     body = '<p class="small">Put on every GAR as the responsible person. The form allows 70 characters for the contact.</p>' +
       fld('Contact number and email', 'id="gsContact" data-nocaps maxlength="70" placeholder="+44 7700 900123 name@example.com"', D.garSettings.contact) +
@@ -2281,7 +2316,7 @@ async function importGo() {
   S.imp = null; S.openId = null; S.tab = 'active'; render();
   toast('Imported ' + done + ' job' + (done === 1 ? '' : 's') + ' – confirmed ones are on your calendar', '');
 }
-if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
+if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, APP_VERSION, logLines, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.addperson && el.value && S.openId) {            // add a crew member / passenger to a leg
