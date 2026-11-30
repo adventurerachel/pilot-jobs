@@ -19,13 +19,13 @@ A simple job tracker and checklist for a freelance general aviation pilot, for u
 - **Import:** jobs can be added in bulk from a spreadsheet using the included template.
 
 **Checklist for each confirmed job**
-- **Legs:** create and file the flight plan, GAR and handling for each leg, with the From and To airports (ICAO codes) used to work out the GAR country.
+- **Legs:** flight plan created and filed, UK and French GARs and handling for each leg, with the From and To airports (ICAO codes) used to work out the GAR country.
 - **Travel:** outbound and return by ✈️ flight, 🚆 train, 🚗 driving or other. Driving time is blocked out on the calendar, and commercial flights get a 24-hour check-in reminder.
 - **Accommodation and post-flight tasks:** 🏨 stays, then 🧾 invoice and 💷 expense tasks, including a check that each has been paid.
 - **To do tab:** everything outstanding across all jobs, sorted by date or by task.
 
 **Deadlines and reminders**
-- **GAR and flight plan deadlines:** calculated from the UK and French rules and added to the calendar, with popup reminders to the pilot's phone.
+- **GAR deadlines:** UK GAR (2 h before) and French GAR (24 h weekday / 48 h weekend) and added to the calendar, with popup reminders to the pilot's phone.
 
 **GAR paperwork**
 - **People and aircraft:** saved once, with regular passengers listed first for each aircraft.
@@ -34,11 +34,17 @@ A simple job tracker and checklist for a freelance general aviation pilot, for u
 
 **Invoicing**
 - **Per-client day rates:** invoices are built from the job days, plus fees and expenses passed on to the client.
+- **French GAR PDF:** a one-page customs form made from the leg, aircraft and people, with local times.
+- **One invoice, several jobs.**
+- **Activity log** (Setup → Log, and a Log tab in the sheet) with a Copy-for-support button, plus `CHANGELOG.md`.
+- **Drive backup** of every GAR and invoice made, filed as aircraft / yyyy-mm / yyyy-mm-dd_prefix.
+- **Excel invoices from your own template** (`invoice-template.xlsx`), with the reference made automatically (client initials + ddmmyy).
 - **PDFs, no accidental sending:** each invoice is a PDF emailed to the pilot to check and forward, so nothing reaches a client without his seeing it.
 - **Overdue payments:** a chase item and a ready-written reminder, firmer the later the payment.
 
 **Everyday use**
-- **Phone or laptop:** installable on a home screen, with large type.  Use it on your laptop for entering details or looking at things on a larger screen, and have it in your pocket and ready to go on your phone.
+- **Phone or laptop:** installable on a home screen, with large type.
+- **Capitals:** text is entered in CAPITALS automatically, except for notes, emails and invoice wording.
 
 ## How it fits together
 
