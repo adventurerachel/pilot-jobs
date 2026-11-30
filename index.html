@@ -40,7 +40,9 @@
 :root[data-theme="light"]{color-scheme:light}
 .themebtn{border:2px solid var(--primary);background:var(--card);color:var(--text);border-radius:999px;min-height:44px;padding:0 14px;font-size:1rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .themebtn .ti{font-size:1.4rem;line-height:1}
+.setupbtn{display:inline-flex;align-items:center;gap:5px;font-weight:700;min-height:44px}.setupbtn .gi{font-size:1.45rem;line-height:1}
 .bar-actions .btn{white-space:nowrap}.bar h1{white-space:nowrap}
+@media (max-width:520px){.setupbtn .tl{display:none}}
 @media (max-width:420px){.themebtn .tl{display:none}.themebtn{padding:0 10px}.bar h1{font-size:1.15rem}.bar-actions{gap:2px}.bar-actions .icon{min-width:36px}.bar-actions .btn{padding-left:12px;padding-right:12px}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;font-size:100%}
@@ -60,6 +62,7 @@ h3{font-size:1rem;margin:0 0 6px}
 .dot.tentative{background:var(--tent)} .dot.confirmed{background:var(--conf)}
 .small{font-size:.9rem;color:var(--muted)}
 .warn{color:var(--warn);font-weight:600}
+.ftime{color:var(--primary);font-weight:700;margin-left:4px}.nreq{display:flex;align-items:center;gap:8px;font-size:.95rem;padding:2px 4px 10px 12px;min-height:36px}.nreq input{width:22px;height:22px}
 .bar{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;
   justify-content:space-between;gap:10px;padding:12px 0 10px;border-bottom:1px solid var(--line)}
 .bar-actions{display:flex;gap:8px;align-items:center}
@@ -456,7 +459,6 @@ function allChecks(j) {
   const start = j.startDate || '', end = j.endDate || j.startDate || '';
   const day = s => (s || '').slice(0, 10);
   j.legs.forEach(l => {
-    if (l.plan && !l.planMade) l.planMade = true;   // a plan that is already filed was obviously created
     const d = l.date || start;
     out.push({ cat: 'create', label: 'Flight plan created' + legName(l), detail: l.route, done: l.planMade, list: 'legs', id: l.id, field: 'planMade', date: d });
     out.push({ cat: 'plan', label: 'Flight plan filed' + legName(l), detail: l.route, done: l.plan, list: 'legs', id: l.id, field: 'plan', date: d });
@@ -478,7 +480,7 @@ function allChecks(j) {
     out.push({ cat: 'checkin', icon: MODE_ICON.flight, label: 'Check in for ' + (dir === 'out' ? 'outbound' : 'return') + ' flight' + (f.route ? ' (' + f.route + ')' : ''),
       detail: f.route, done: f.checkedIn, list: 'flights', id: f.id, field: 'checkedIn', date: day(f.depart) || (dir === 'out' ? start : end), when: f.depart })));
   j.stays.forEach(s =>
-    out.push({ cat: 'stay', icon: STAY_ICON, label: 'Book accommodation' + (s.location ? ' \u2013 ' + s.location : ''), detail: s.location, done: s.booked,
+    out.push({ cat: 'stay', icon: STAY_ICON, label: 'Book accommodation' + (s.location ? ' \u2013 ' + s.location : ''), detail: s.location, done: s.booked || s.notNeeded,
       list: 'stays', id: s.id, field: 'booked', date: s.checkIn || start }));
   j.tasks.forEach(t => out.push({ cat: 'after', icon: taskIcon(t.label), label: t.label, detail: t.label, done: t.done, list: 'tasks', id: t.id, field: 'done', date: end }));
   return out;
@@ -534,7 +536,7 @@ function progress(j) {
 function isDone(list, it) {
   if (list === 'flights' && travelMode(it) === 'car') return true;          // driving yourself: nothing to do
   if (list === 'legs') return !!(it.planMade && it.plan && it.handling && garSteps(it).every(s => it[s.field]));
-  return !!(it.booked || it.done);
+  return !!(it.booked || it.done || it.notNeeded);
 }
 function minutesText() {
   const t = S.reminders.map(m => (m / 60) + ' h');
@@ -560,7 +562,7 @@ function itemSummary(list, it) {
     const n = nightsBetween(it.checkIn, it.checkOut);
     const dates = it.checkIn ? fmtDate(it.checkIn) + (it.checkOut ? ' \u2192 ' + fmtDate(it.checkOut) : '') : '';
     return [it.location || 'Tap to add details', dates, n ? n + (n === 1 ? ' night' : ' nights') : ''].filter(Boolean).join(' \u00B7 ') +
-      ' \u00B7 ' + (it.booked ? 'Booked \u2713' : 'To book');
+      ' \u00B7 ' + (it.booked ? 'Booked \u2713' : it.notNeeded ? '' : 'To book') + (it.notNeeded ? (it.booked ? ' \u00B7 ' : ' \u00B7 ') + 'Not required \u2713' : '');
   }
   if (list === 'legs') {
     const steps = ['planMade', 'plan', 'handling'].concat(garSteps(it).map(s => s.field)), k = steps.filter(x => it[x]).length;
@@ -695,6 +697,7 @@ function renderList(app) {
   app.innerHTML =
     '<header class="bar"><h1>Pilot Jobs</h1><div class="bar-actions">' +
     themeBtn() +
+    '<button class="icon setupbtn" data-act="dir-open" aria-label="Setup: people, aircraft, clients and invoicing" title="Setup: people, aircraft, clients and invoicing"><span class="gi">\u2699</span><span class="tl">Setup</span></button>' +
     '<button class="icon" data-act="refresh" aria-label="Refresh">\u21BB</button>' +
     '<button class="btn primary" data-act="new">+ New job</button></div></header>' +
     '<nav class="tabs"><div class="tab ' + (S.tab === 'active' ? 'on' : '') + '" data-act="tab" data-tab="active">Active (' + (tent.length + conf.length) + ')</div>' +
@@ -702,7 +705,7 @@ function renderList(app) {
     '<div class="tab ' + (S.tab === 'archive' ? 'on' : '') + '" data-act="tab" data-tab="archive">Archive (' + arch.length + ')</div>' +
     '<div class="tab ' + (S.tab === 'inv' ? 'on' : '') + '" data-act="tab" data-tab="inv">Invoices' + (unpaidCount ? ' (' + unpaidCount + ')' : '') + '</div></nav>' +
     '<main>' + (S.tab === 'archive' || S.tab === 'inv' ? '' : alertBanner()) + body +
-    (S.tab === 'active' ? '<p class="foot"><button class="linkbtn" data-act="dir-open">Setup (people, aircraft, clients, invoicing)</button> \u00B7 <button class="linkbtn" data-act="import-open">Import jobs from a spreadsheet</button></p>' : '') + '</main>' +
+    (S.tab === 'active' ? '<p class="foot"><button class="linkbtn" data-act="dir-open">\u2699 Setup (people, aircraft, clients, invoicing)</button> \u00B7 <button class="linkbtn" data-act="import-open">Import jobs from a spreadsheet</button></p>' : '') + '</main>' +
     (window.PILOT_MOCK ? '' : '<p class="foot"><button class="linkbtn" data-act="disconnect">Disconnect this device</button></p>');
 }
 
@@ -734,11 +737,12 @@ const outNote = s => s.checkIn && s.checkOut ? 'Check-out: ' + fmtDate(s.checkOu
 function stayHTML(s) {
   const open = UI.open.has(s.id);
   if (s.checkIn && !s.checkOut) s.checkOut = outFor(s.checkIn);   // nights always has a value: default 1
-  return '<div class="item ' + (s.booked ? 'done' : '') + '" data-list="stays" data-id="' + s.id + '">' +
-    '<div class="item-h"><input type="checkbox" data-f="booked" aria-label="Booked" ' + (s.booked ? 'checked' : '') + '>' +
+  return '<div class="item ' + (s.booked || s.notNeeded ? 'done' : '') + '" data-list="stays" data-id="' + s.id + '">' +
+    '<div class="item-h"><input type="checkbox" data-f="booked" aria-label="Accommodation booked" ' + (s.booked ? 'checked' : '') + '>' +
     '<button class="item-t" data-act="toggle" data-id="' + s.id + '"><b>' + STAY_ICON + ' Accommodation</b>' +
     '<span class="sum" data-sum>' + sumHTML('stays', s) + '</span></button>' +
     '<button class="icon sm" data-act="del" aria-label="Remove">\u2715</button></div>' +
+    '<label class="nreq"><input type="checkbox" data-f="notNeeded" ' + (s.notNeeded ? 'checked' : '') + '> Accommodation not required</label>' +
     (open ? '<div class="item-b">' + fld('Location / hotel', 'data-f="location" placeholder="e.g. Nice"', s.location) +
       '<div class="grid2">' + fld('Check-in', 'data-f="checkIn"', s.checkIn, 'date') + fld('Nights', 'data-f="nights" inputmode="numeric" min="1" max="365" step="1"', nightsBetween(s.checkIn, s.checkOut) || s.nights || 1, 'number') + '</div>' +
       '<p class="small" data-outnote>' + esc(outNote(s)) + '</p>' +
@@ -804,11 +808,11 @@ function renderDetail(app) {
   const head = '<header class="bar"><button class="btn ghost" data-act="back">\u2190 Jobs</button><span id="chip" class="chip"></span></header>';
   let actions;
   if (j.status === 'tentative') {
-    actions = '<div class="actions"><button class="btn good" data-act="confirm">Confirm job</button>' +
+    actions = '<div class="actions"><button class="btn primary" data-act="save-job">Save</button><button class="btn good" data-act="confirm">Confirm job</button>' +
       '<button class="btn" data-act="duplicate">Duplicate as new job</button>' +
       '<button class="btn danger" data-act="cancel">Cancel job</button></div>';
   } else {
-    actions = '<div class="actions"><button class="btn good" data-act="complete">Mark job complete</button>' +
+    actions = '<div class="actions"><button class="btn primary" data-act="save-job">Save</button><button class="btn good" data-act="complete">Mark job complete</button>' +
       '<button class="btn" data-act="duplicate">Duplicate as new job</button>' +
       '<button class="btn danger" data-act="cancel">Cancel job</button></div>';
   }
@@ -951,10 +955,14 @@ function onField(e) {
     if (!it) return;
     const prevNights = itemEl.dataset.list === 'stays' ? nightsBetween(it.checkIn, it.checkOut) : 0;
     const autoBefore = itemEl.dataset.list === 'legs' || itemEl.dataset.list === 'flights' ? autoJob(j) : null;
-    const prevDepart = itemEl.dataset.list === 'flights' ? it.depart : '';
+    const prevDepart = itemEl.dataset.list === 'flights' ? it.depart : '', prevLegTime = itemEl.dataset.list === 'legs' ? it.time : '';
     it[el.dataset.f] = val;
     if (itemEl.dataset.list === 'flights' && el.dataset.f === 'depart' && val && travelMode(it) === 'flight' && (!it.arrive || it.arrive === plusHour(prevDepart))) {
       it.arrive = plusHour(val);                    // a booked flight: arrival starts as one hour after departure (still editable)
+      const ai = itemEl.querySelector('[data-f="arrive"]'); if (ai) ai.value = it.arrive;
+    }
+    if (itemEl.dataset.list === 'legs' && el.dataset.f === 'time' && val && (!it.arrive || it.arrive === plusHourT(prevLegTime))) {
+      it.arrive = plusHourT(val);                   // a leg's arrival starts as one hour after departure (still editable)
       const ai = itemEl.querySelector('[data-f="arrive"]'); if (ai) ai.value = it.arrive;
     }
     if (itemEl.dataset.list === 'stays') {   // the check-out date is never typed: it is check-in plus the number of nights, so it can't come before check-in
@@ -966,6 +974,7 @@ function onField(e) {
     if (itemEl.dataset.list === 'flights' && el.dataset.f === 'mode') { it.commercial = val === 'flight'; if (autoBefore) applyAuto(j, autoBefore); refreshDerived(j); scheduleSave(j.id, 250); render(); return; }
     if (itemEl.dataset.list === 'legs') {
       const f = el.dataset.f;
+      if (f === 'plan' && val && !it.planMade) { it.planMade = true; const pm = itemEl.querySelector('[data-f="planMade"]'); if (pm) pm.checked = true; }   // filing a plan means it was created
       if (f === 'from' || f === 'to') {
         const up = String(val).toUpperCase().replace(/[^A-Z]/g, ''); if (up !== val) el.value = up;
         it[f] = up; it.route = joinRoute(it);
@@ -976,6 +985,7 @@ function onField(e) {
         }
       }
       else if (f === 'aircraftId') { scheduleSave(j.id, 250); refreshDerived(j); render(); return; }
+      if (f === 'time' || f === 'arrive') { const ft = itemEl.querySelector('[data-ftime]'); if (ft) ft.textContent = flightTimeText(it); }
     }
     if (autoBefore) { applyAuto(j, autoBefore); setTimeout(refreshClash, 0); }
   } else {
@@ -1010,6 +1020,7 @@ document.addEventListener('change', e => {
   const it = j && j[p[1]].find(x => x.id === p[2]);
   if (!it) return;
   it[p[3]] = el.checked;
+  if (p[1] === 'legs' && p[3] === 'plan' && el.checked) it.planMade = true;   // filing a plan means it was created
   const row = el.closest('.todo'); if (row) row.classList.toggle('done', el.checked);
   scheduleSave(j.id, 250);
   setTimeout(() => { if (!S.openId && S.tab === 'todo') render(); }, 700);   // let the tick show, then drop the row
@@ -1077,6 +1088,11 @@ const actions = {
   'person-del'(t) {
     const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.closest('[data-list]').dataset.id); if (!l) return;
     l[t.dataset.key] = (l[t.dataset.key] || []).filter(id => id !== t.dataset.pid); scheduleSave(j.id, 250); render();
+  },
+  'save-job'() {   // jobs also save themselves as you type; this saves right now and says so
+    const j = findJob(S.openId); if (!j) return;
+    const errs = jobErrors(j); if (errs.length) { toast('Not saved yet: ' + errs[0], 'err'); return; }
+    busy(async () => { scheduleSave(j.id, 0); await flush(j.id); toast(chip === 'saved' ? 'Saved ✓' : 'Could not save – see the message above', chip === 'saved' ? '' : 'err'); });
   },
   'make-gar-fr'(t) { const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.dataset.id); if (l) downloadFrenchGar(j, l); },
   'make-gar'(t) { const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.dataset.id); if (l) downloadGar(j, l); },
@@ -1327,6 +1343,28 @@ async function fillGarXlsx(templateBuf, g, JSZipLib) {
   zip.file('xl/workbook.xml', wbXml.replace(/<calcPr([^>]*?)\/>/, (m0, a) => /fullCalcOnLoad/.test(a) ? m0 : '<calcPr' + a + ' fullCalcOnLoad="1"/>'));
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
+// ---------- backup of generated files to Google Drive: <aircraft> / <yyyy-mm> / <yyyy-mm-dd>_<prefix>.<ext> ----------
+const bytesToB64 = bytes => { const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); let bin = ''; for (let i = 0; i < u.length; i += 8192) bin += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(bin); };
+let driveWarned = false;
+// Runs in the background so the download is never held up; a failure is reported once, then the file is simply not backed up.
+function backupToDrive(f) {
+  const done = f.base64 || (f.bytes ? bytesToB64(f.bytes) : '');
+  if (!done) return;
+  api('saveToDrive', { prefix: f.prefix, ext: f.ext, base64: done, aircraft: f.aircraft || '', date: f.date || '' })
+    .then(r => { const tt = $('#toast'); if (tt && /\berr\b/.test(tt.className)) return;   // don't hide a warning that is still showing
+      toast('Backed up to Drive: ' + (r && r.path || ''), ''); })
+    .catch(e => { if (!driveWarned) { driveWarned = true; toast('Not backed up to Drive: ' + (e && e.message || e) + ' (see the README: run authoriseDrive once after updating Code.gs)', 'err'); } });
+}
+// The aircraft an invoice relates to: the aircraft flown on its jobs, else the client's only aircraft
+function invoiceAircraft(inv) {
+  const jobs = (inv.jobIds && inv.jobIds.length ? inv.jobIds : [inv.jobId]).map(id => findJob(id)).filter(Boolean);
+  for (const j of jobs) for (const l of (j.legs || [])) { const a = (S.dir.aircraft || []).find(x => x.id === l.aircraftId); if (a) return a.reg; }
+  const mine = (S.dir.aircraft || []).filter(a => inv.clientId && a.clientId === inv.clientId);
+  return mine.length === 1 ? mine[0].reg : '';
+}
+function backupInvoice(inv, ext, payload) {
+  backupToDrive(Object.assign({ prefix: 'Invoice_' + (inv.number || 'draft'), ext, aircraft: invoiceAircraft(inv), date: inv.issueDate }, payload));
+}
 const INVOICE_TEMPLATE_URL = 'invoice-template.xlsx';
 const ordinalDate = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); if (!m) return ''; const d = +m[3], s = (d % 10 === 1 && d !== 11) ? 'st' : (d % 10 === 2 && d !== 12) ? 'nd' : (d % 10 === 3 && d !== 13) ? 'rd' : 'th';
   return d + s + ' ' + ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+m[2] - 1] + ' ' + m[1]; };
@@ -1492,6 +1530,7 @@ async function downloadFrenchGar(job, leg) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
       a.download = 'French_GAR_' + (g.data.reg || 'aircraft') + '_' + g.data.from + '-' + g.data.to + '_' + g.data.depUtc.date + '.pdf';
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      backupToDrive({ prefix: 'French-GAR_' + g.data.from + '-' + g.data.to, ext: 'pdf', bytes, aircraft: g.data.reg, date: g.data.depUtc.date });
       toast(g.warn.length ? 'French GAR created. Check: ' + g.warn[0] : 'French GAR (PDF) created – check it, then send it as you normally do', g.warn.length ? 'err' : '');
     } catch (e) { toast(e.message || String(e), 'err'); }
   });
@@ -1508,6 +1547,7 @@ async function downloadGar(job, leg) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = 'GAR_' + (g.data.reg || 'aircraft') + '_' + g.data.depPort + '-' + g.data.arrPort + '_' + g.data.depDate + '.xlsx';
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      backupToDrive({ prefix: 'UK-GAR_' + g.data.depPort + '-' + g.data.arrPort, ext: 'xlsx', bytes, aircraft: g.data.reg, date: g.data.depDate });
       toast(g.warn.length ? 'GAR file created. Check: ' + g.warn[0] : 'GAR file created – check it, then submit it as you normally do', g.warn.length ? 'err' : '');
     } catch (e) { toast(e.message || String(e), 'err'); }
   });
@@ -1559,6 +1599,13 @@ const kgToLb = kg => Math.round((parseFloat(kg) || 0) / KG_PER_LB), lbToKg = lb 
 const weightText = kg => { const k = parseFloat(kg); return k > 0 ? Math.round(k).toLocaleString('en-GB') + ' kg (' + kgToLb(k).toLocaleString('en-GB') + ' lb)' : ''; };
 // The operator of an aircraft: its linked client's name, or the older free-text owner
 const operatorOf = (dir, a) => { if (!a) return ''; const c = (dir.clients || []).find(x => x.id === a.clientId); return c ? c.name : (a.owner || ''); };
+// Flight time from the leg's departure and arrival times (both UTC; an arrival earlier than departure means the next day)
+function flightTimeText(l) {
+  const m = s => /^\d{2}:\d{2}$/.test(s || '') ? (+s.slice(0, 2)) * 60 + (+s.slice(3)) : null, a = m(l.time), b = m(l.arrive);
+  if (a == null || b == null) return '';
+  const d = (b - a + 1440) % 1440; if (!d) return '';
+  return '\u00B7 Flight time ' + [d >= 60 ? Math.floor(d / 60) + 'h' : '', d % 60 ? (d % 60) + 'm' : ''].filter(Boolean).join(' ');
+}
 const REASONS = ['Short Term Visit', 'Based', 'Maintenance', 'Permanent Import', 'Repair'];
 // Reason for the visit on the GAR: "Based" when the flight ends at the aircraft's base, otherwise "Short Term Visit" – unless the pilot has picked one on the leg.
 const legReason = (l, ac) => REASONS.includes(l.reason) ? l.reason : (ac && ac.base && String(l.to || '').toUpperCase() === String(ac.base).toUpperCase() ? 'Based' : 'Short Term Visit');
@@ -1593,9 +1640,11 @@ function garBox(job, l) {
   const acOpts = '<option value="">Choose aircraft…</option>' + S.dir.aircraft.map(a => '<option value="' + a.id + '"' + (l.aircraftId === a.id ? ' selected' : '') + '>' + esc(acLabel(a)) + '</option>').join('');
   return '<div class="garbox"><b>GAR details</b>' +
     '<div class="grid2"><label class="fld"><span>Aircraft</span><select data-f="aircraftId">' + acOpts + '</select></label>' +
-    fld('Arrival time (UTC)', 'data-f="arrive"', l.arrive, 'time') + '</div>' +
+    fld('Arrival time (UTC) <b class="ftime" data-ftime>' + flightTimeText(l) + '</b>', 'data-f="arrive"', l.arrive, 'time') + '</div>' +
     '<label class="fld"><span>Reason for visit (on the GAR)</span><select data-f="reason">' + (() => { const auto = legReason({ to: l.to }, S.dir.aircraft.find(a => a.id === l.aircraftId)); return '<option value="">' + auto + '</option>' + REASONS.filter(r => r !== auto).map(r => '<option' + (l.reason === r ? ' selected' : '') + '>' + r + '</option>').join(''); })() + '</select></label>' +
     ((() => { const ac = S.dir.aircraft.find(a => a.id === l.aircraftId); return ac && !ac.base ? '<p class="small">Add this aircraft’s base (Setup → Aircraft) so “Based” is picked automatically (until then it is Short Term Visit).</p>' : ''; })()) +
+    ((() => { const ac = S.dir.aircraft.find(a => a.id === l.aircraftId); if (!ac) return ''; const op = operatorOf(S.dir, ac);
+      return op ? '<p class="small">Owner / operator on the GAR: <b>' + esc(op) + '</b></p>' : '<p class="small warn">No owner / operator for this aircraft – open Setup → Aircraft, pick its client and save.</p>'; })()) +
     peopleBlock(l, 'crew') + peopleBlock(l, 'pax') +
     (!nd || nd.uk ? '<button class="btn" data-act="make-gar" data-id="' + l.id + '"' + (g.missing.length ? ' aria-disabled="true"' : '') + '>Create UK GAR file (.xlsx)</button>' +
       (g.missing.length ? '<p class="small">Still needed: ' + esc(g.missing.join('; ')) + '.</p>' : '<p class="small">Ready. The file is the Home Office form, filled in for you to check and submit.</p>') : '') +
@@ -1711,7 +1760,7 @@ async function dirSave(kind) {
       const saved = await busy(() => api('saveClient', rec));
       S.dir.clients = (S.dir.clients || []).filter(c => c.id !== saved.id).concat(saved);
     } else {
-      const rec = Object.assign({}, S.dirEdit.rec, { reg: val('aReg'), type: val('aType'), base: val('aBase'), owner: val('aOwner') || (S.dirEdit.rec.clientId === val('aClient') ? S.dirEdit.rec.owner || '' : ''), clientId: val('aClient'), mtowKg: val('aKg') });
+      const rec = Object.assign({}, S.dirEdit.rec, { reg: val('aReg'), type: val('aType'), base: val('aBase'), owner: ((S.dir.clients || []).find(c => c.id === val('aClient')) || {}).name || val('aOwner'), clientId: val('aClient'), mtowKg: val('aKg') });
       if (!rec.reg.trim()) { err.textContent = 'A registration is needed.'; return; }
       const saved = await busy(() => api('saveAircraft', rec));
       S.dir.aircraft = S.dir.aircraft.filter(a => a.id !== saved.id).concat(saved);
@@ -1768,6 +1817,7 @@ function applyAuto(j, before) {
   if (j.endDate && j.startDate && j.endDate < j.startDate) { j.endDate = j.startDate; const inp = document.querySelector('[data-f="endDate"]'); if (inp) inp.value = j.endDate; }
 }
 // plus one hour on a "YYYY-MM-DDTHH:MM" local date-time (used for the default arrival of a booked flight)
+const plusHourT = s => { const m = /^(\d{2}):(\d{2})$/.exec(s || ''); return m ? String((+m[1] + 1) % 24).padStart(2, '0') + ':' + m[2] : ''; };   // HH:MM + 1 hour
 const plusHour = s => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(s || ''); return m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4] + 1, +m[5])).toISOString().slice(0, 16) : ''; };
 function tentLegHTML(l, i) {
   return '<div class="item" data-list="legs" data-id="' + l.id + '"><div class="item-h"><div class="item-t static"><b>Leg ' + (i + 1) + '</b></div>' +
@@ -1985,16 +2035,16 @@ Object.assign(actions, {
   'inv-rm'(t) { S.invEdit[t.dataset.k].splice(+t.dataset.i, 1); render(); },
   'inv-save'() { busy(invSaveNow).then(() => { render(); toast('Saved', ''); }).catch(invFail); },
   'inv-pdf'() {
-    busy(async () => { const s = await invSaveNow(); const r = await api('getInvoicePdf', s.id); const a = document.createElement('a'); a.href = URL.createObjectURL(b64blob(r.base64, 'application/pdf')); a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); render(); }).catch(invFail);
+    busy(async () => { const s = await invSaveNow(); const r = await api('getInvoicePdf', s.id); const a = document.createElement('a'); a.href = URL.createObjectURL(b64blob(r.base64, 'application/pdf')); a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); backupInvoice(s, 'pdf', { base64: r.base64 }); render(); }).catch(invFail);
   },
   'inv-xlsx'() {
     busy(async () => { const s = await invSaveNow(); const f = await makeInvoiceXlsx(s);
       if (!f) { toast('The invoice template (' + INVOICE_TEMPLATE_URL + ') isn’t on this site yet – upload it next to index.html. Use Download PDF for now.', 'err'); return; }
-      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([f.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); render(); }).catch(invFail);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([f.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); backupInvoice(s, 'xlsx', { base64: f.base64 }); render(); }).catch(invFail);
   },
   'inv-gmail'() {
     const reminder = S.invEdit.status !== 'draft';
-    busy(async () => { const s = await invSaveNow(); const f = await makeInvoiceXlsx(s); const r = await api('emailInvoice', s.id, reminder ? 'reminder' : 'invoice', f ? { name: f.name, base64: f.base64 } : null); invSet(r.invoice); render();
+    busy(async () => { const s = await invSaveNow(); const f = await makeInvoiceXlsx(s); if (f) backupInvoice(s, 'xlsx', { base64: f.base64 }); const r = await api('emailInvoice', s.id, reminder ? 'reminder' : 'invoice', f ? { name: f.name, base64: f.base64 } : null); invSet(r.invoice); render();
       toast('Emailed to you at ' + r.sentTo + ' – check it, then forward it to the client.', ''); }).catch(invFail);
   },
   'inv-sent'() { busy(async () => { await invSaveNow(); invSet(await api('setInvoiceStatus', S.invEdit.id, 'sent')); await afterInvChange(); toast('Marked as sent', ''); }).catch(invFail); },
@@ -2231,7 +2281,7 @@ async function importGo() {
   S.imp = null; S.openId = null; S.tab = 'active'; render();
   toast('Imported ' + done + ' job' + (done === 1 ? '' : 's') + ' – confirmed ones are on your calendar', '');
 }
-if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
+if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.addperson && el.value && S.openId) {            // add a crew member / passenger to a leg
