@@ -2,6 +2,47 @@
 
 Newest first. Each entry says what was asked for, what changed, and any assumption made. The version number is in `Code.gs` (`VERSION`) and `index.html` (`APP_VERSION`), shown at the bottom of the Jobs page and in Setup → Log. If the two differ, one file wasn't updated.
 
+## 2026.12.04
+
+**Reported:** no notifications received for commercial-flight check-in, although GAR and flight-plan reminders arrived. The calendar entry's description said "Check-in reminders: 24 h and 4 h and 2 h" but the entry had no actual notifications.
+
+**Cause:** not proven (it works in the test, and I can't see Google's calendar). The likely one: an entry that already exists with unchanged details was skipped on every later save ("nothing changed"), so if it was ever created without its notifications (an older version, or Google not keeping them), it was never corrected. The description text was always written; the real notifications were not checked.
+
+**Changed:**
+- Every save now reads the notifications back from Google for each travel entry. If they are missing or wrong, they are put back and a "calendar reminders missing" row is logged.
+- Whenever the app sets notifications it reads them back again. If Google did not keep them, the log gets a **REMINDERS NOT APPLIED** row saying what was wanted and what Google has. This applies to GAR and flight-plan reminders too.
+- The calendar log line for travel now lists the reminders set (e.g. "popup 1440/240/120, email 1440/120 (minutes before)").
+- Ticking "checked in" still switches the reminders off; un-ticking puts them back.
+
+**To fix existing entries:** open each affected job and tap **Save** (or just open it and change nothing: the next save of any kind repairs it). Then look at the calendar entry's notifications.
+
+**If it still fails:** Setup → Log → Copy for support. A "REMINDERS NOT APPLIED" row would mean Google is refusing them (for example a calendar setting), which is then a different fix.
+
+## 2026.12.03
+
+**Asked for:** poor signal at some airfields should not lose work. Edits made without signal are kept on the device and upload when the connection returns; if the same job was changed somewhere else in the meantime, any clash is shown to the pilot to decide, like a GitHub merge conflict.
+
+**Changed:**
+- Every edit to a job is copied into the phone's storage the moment it is made, and removed only when the server confirms the save. Closing the page, or a restart, no longer loses it.
+- With no signal the job page says "Offline: kept on this device" and a bar at the top says how many jobs are waiting. The app retries by itself when the signal returns (and every 20 seconds, and when you switch back to the page); "Retry now" does it on demand.
+- If the page is opened with no signal at all, it shows the last copy of your active jobs it saw, with unsent edits applied. Not kept offline, on purpose: the people/aircraft directory (passport details), invoices, and archived jobs.
+- Conflicts: the server now refuses a save that started from an out-of-date version of the job and sends back the current one (logged as "conflict"). The page compares three versions: the one both sides started from, yours, and the server's. Anything only one side changed is merged automatically. Anything both sides changed differently (or a task one side edited and the other deleted) is shown side by side: "Keep mine" or "Keep theirs" for each, or "Keep all mine / theirs", or discard your changes. Nothing is uploaded until you choose.
+- Calendar event ids, signatures and timestamps (filled in by the server) never count as conflicts.
+
+**Not covered:** creating a new job, confirming/cancelling, invoices, GAR/invoice files and Setup forms still need a signal and say so if there isn't one. Lists of crew and aircraft in the pickers are empty when the directory could not be loaded.
+
+**Assumptions:** "changed elsewhere" is judged per job, not per field: any change on the server since the edit began triggers the comparison, but the pilot is only asked about fields both sides touched.
+
+**Tests:** `tests/test_offline.js` (browser test: offline edit, reload while offline, quiet merge, conflict with each choice, discard) and a conflict check in `tests/test_backend.js`.
+
+## 2026.12.02
+
+**Asked for:** the pilot using the tool should be able to choose who they are, so that person is the default crew member (Pilot/PIC) on every job, instead of this being fixed to Russell in the code.
+
+**Changed:** Setup → GAR has a new drop-down, "Who are you?", listing the crew. The choice is saved in the pilot's own script settings and used as the default crew on every leg and on the GAR files. Until someone is chosen, the first crew member in the list is used. The code no longer contains any person's name.
+
+**Do once:** Russell (or Rachel for him) opens Setup → GAR, checks his name is selected, and taps Save. Until then the default is the first name in the crew list, which may not be him.
+
 ## 2026.12.01
 **Asked for**
 - UK GAR reminders at 4 hours and then 2.5 hours before departure (2 hours before is the absolute latest).
