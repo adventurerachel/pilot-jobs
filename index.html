@@ -64,7 +64,13 @@ h3{font-size:1rem;margin:0 0 6px}
 .warn{color:var(--warn);font-weight:600}
 .logrow{border-bottom:1px solid var(--line,#ddd);padding:6px 2px;font-size:.9rem;word-break:break-word}.logrow.bad{color:var(--warn)}
 .ftime{color:var(--primary);font-weight:700;margin-left:4px}.nreq{display:flex;align-items:center;gap:8px;font-size:.95rem;padding:2px 4px 10px 12px;min-height:36px}.nreq input{width:22px;height:22px}
-.bar{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;
+.syncbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;background:var(--card);color:var(--text);border-bottom:3px solid var(--warn);font-size:.92rem}
+.syncbar.bad{border-bottom-color:var(--danger);font-weight:600}.syncbar .btn{white-space:nowrap}
+#syncbar{position:sticky;top:0;z-index:20}
+.chip.offline{color:var(--warn)} .chip.conflict{color:var(--danger)}
+.cf .cfopt{display:block;width:100%;text-align:left;margin:6px 0 0;padding:10px 12px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);font:inherit;cursor:pointer;overflow-wrap:anywhere}
+.cf .cfopt b{display:block}.cf .cfopt.on{border-color:var(--conf);background:var(--conf-bg)}
+.bar{position:sticky;top:var(--syncH,0px);z-index:5;background:var(--bg);display:flex;align-items:center;
   justify-content:space-between;gap:10px;padding:12px 0 10px;border-bottom:1px solid var(--line)}
 .bar-actions{display:flex;gap:8px;align-items:center}
 
@@ -194,6 +200,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem;margin:10px 0 
 </style>
 </head>
 <body>
+<div id="syncbar"></div>
 <div id="app"></div>
 
 
@@ -271,7 +278,7 @@ async function api(fn) {
     const err = new Error(e && e.name === 'SyntaxError'
       ? 'The server’s reply wasn’t what I expected. Check the server address ends in /exec and that the deployment’s access is set to Anyone.'
       : 'Couldn’t reach the server. Check your connection and the server address.');
-    err.code = 'network'; throw err;
+    err.code = e && e.name === 'SyntaxError' ? 'badreply' : 'network'; throw err;
   } finally { clearTimeout(timer); }
   if (!data || data.ok !== true) {
     const code = data && data.error;
@@ -334,10 +341,10 @@ function garNeeds(l) {
   // exactly one end in the UK, or a flight between two different islands / Northern Ireland (Jersey to Northern Ireland, Guernsey to the Isle of Man...)
   return { uk: (a === 'UK') !== (b === 'UK') || (isl(a) && isl(b) && a !== b), fr: (a === 'FR') !== (b === 'FR') };
 }
-// The crew member used when none is chosen: Russell Anthony Whitbread (Pilot/PIC) if he is in the list, otherwise the first crew member.
+// The crew member used when none is chosen: the pilot picked in Setup > GAR ("I am"), otherwise the first crew member.
 function defaultCrew(dir) {
-  const crew = (dir.people || []).filter(p => p.role === 'crew');
-  return crew.find(p => /^WHITBREAD$/i.test(String(p.surname || '').trim()) && /^RUSSELL/i.test(String(p.forenames || '').trim())) || crew[0] || null;
+  const crew = (dir.people || []).filter(p => p.role === 'crew'), id = dir.garSettings && dir.garSettings.defaultCrewId;
+  return crew.find(p => id && p.id === id) || crew[0] || null;
 }
 // The GAR steps of a leg: [{ kind, field, label }]. With the airports unknown there is one generic "GAR submitted"; with a flight that needs none there are none.
 function garSteps(l) {
@@ -424,7 +431,7 @@ const cmp = (a, b) => sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1
 // ---------- state ----------
 const S = { active: [], archive: [], appUrl: '', calendarName: 'Pilot Jobs', reminders: [1440, 240, 120],
             colours: { tentative: 'orange', confirmed: 'green' },
-            tab: 'active', todoSort: 'date', openId: null, draft: null, needConnect: false, connectError: '', cxUrl: null, loaded: false, error: '', opened: false, imp: null, dir: { people: [], aircraft: [], garSettings: { contact: '', address: '' }, clients: [], business: {}, loaded: false, loading: false, error: '' }, dirView: 'people', dirEdit: null, invoices: [], invEdit: null };
+            tab: 'active', todoSort: 'date', openId: null, draft: null, needConnect: false, connectError: '', cxUrl: null, loaded: false, error: '', opened: false, conflicts: {}, offlineCopy: '', imp: null, dir: { people: [], aircraft: [], garSettings: { contact: '', address: '' }, clients: [], business: {}, loaded: false, loading: false, error: '' }, dirView: 'people', dirEdit: null, invoices: [], invEdit: null };
 const UI = { open: new Set() };
 const saving = {};
 let chip = '';
@@ -597,7 +604,7 @@ function setChip(k) {
 }
 function paintChip(el) {
   el.className = 'chip ' + chip;
-  el.textContent = { pending: 'Unsaved\u2026', saving: 'Saving\u2026', saved: 'Saved \u2713', error: 'Not saved \u26A0' }[chip] || '';
+  el.textContent = { pending: 'Unsaved\u2026', saving: 'Saving\u2026', saved: 'Saved \u2713', error: 'Not saved \u26A0', offline: 'Offline: kept on this device', conflict: 'Needs your decision \u26A0' }[chip] || '';
 }
 function askConfirm(title, text, ok, danger) {
   return new Promise(res => {
@@ -622,26 +629,38 @@ function scheduleSave(id, delay) {
   if (id === 'draft') return;            // a new job isn't saved until the person taps Save
   const s = saving[id] || (saving[id] = { timer: null, inflight: false, dirty: false });
   clearTimeout(s.timer);
+  stash(id);                             // kept on this device until the server confirms
   setChip('pending');
   s.timer = setTimeout(() => { s.timer = null; doSave(id); }, delay);
 }
-async function doSave(id) {
+async function doSave(id, force) {
   const s = saving[id];
+  if (!s) return;
   if (s.inflight) { s.dirty = true; return; }
   const j = findJob(id);
   if (!j || isArchived(j)) return;
+  if (S.conflicts[id]) { setChip('conflict'); return; }                 // waiting for the pilot's decision
   if (jobErrors(j).length) { s.dirty = false; setChip('error'); refreshClash(); return; }   // the banner says why; saving resumes once it is fixed
+  if (net.offline && !force) { setChip('offline'); return; }           // known to be offline: the edit waits in this device's storage
   s.inflight = true; s.dirty = false;
   setChip('saving');
   try {
     const res = await api('saveJob', j);
+    if (net.offline) setOffline(false);
+    if (res && res.conflict) {                                         // the job changed elsewhere since this edit began
+      if (openConflict(id, res.server)) s.dirty = true;                // merged without a clash: upload the merged version
+      else if (S.openId === id) { render(); window.scrollTo(0, 0); }
+      return;
+    }
     mergeServer(j, res);
-    if (!s.dirty) setChip('saved');
+    bases[id] = JSON.stringify(normServer(res));
+    if (!s.dirty && !s.timer) { unstash(id); setChip('saved'); } else stash(id);
   } catch (e) {
-    setChip('error'); toast(e.message, 'err');
+    if (isOfflineErr(e)) { setChip('offline'); setOffline(true); }
+    else { setChip('error'); toast(e.message, 'err'); }
   } finally {
     s.inflight = false;
-    if (s.dirty && !s.timer) doSave(id);
+    if (s.dirty && !s.timer && !net.offline && !S.conflicts[id]) doSave(id);
   }
 }
 async function flush(id) {
@@ -657,6 +676,209 @@ function mergeServer(j, res) {
     if (r) { f.eventId = r.eventId; f.sig = r.sig; }
   });
   const cs = $('#calstate'); if (cs && S.openId === j.id) cs.innerHTML = calState(j);
+}
+
+// ---------- offline queue and conflict resolution ----------
+// Every edit to a job is copied into this device's storage the moment it is made, together with the version of the job the
+// server last had (the "base"). The copy is deleted only once the server confirms the save. If the signal drops, or the page
+// is closed, the edits survive and upload later. If the job changed somewhere else in the meantime, the two versions are
+// merged three ways (base, yours, theirs): anything only one side changed is merged automatically, and anything both sides
+// changed differently is put in front of the pilot to decide (like a GitHub merge conflict).
+const QUEUE_KEY = 'pilotjobs.queue.v1', CACHE_KEY = 'pilotjobs.cache.v1';
+const net = { offline: false, timer: null };
+const bases = {};                  // job id -> JSON text of the job as the server last had it
+const snap = o => JSON.parse(JSON.stringify(o));
+let memQueue = null;
+function getQueue() {
+  if (memQueue) return memQueue;
+  try { memQueue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '{}') || {}; } catch (e) { memQueue = {}; }
+  return memQueue;
+}
+function saveQueue() { try { localStorage.setItem(QUEUE_KEY, JSON.stringify(getQueue())); } catch (e) { /* kept in memory only */ } }
+function stash(id) {
+  const j = findJob(id); if (!j || id === 'draft') return;
+  getQueue()[id] = { job: snap(j), base: bases[id] ? JSON.parse(bases[id]) : null, at: new Date().toISOString(), title: j.title || '' };
+  saveQueue(); updateSyncBar();
+}
+function unstash(id) { delete getQueue()[id]; saveQueue(); updateSyncBar(); }
+
+// Fields the server fills in (calendar event ids, signatures, timestamps): never a conflict, the server's value always wins.
+const serverKey = k => /eventid$/i.test(k) || /sig$/i.test(k) || k === 'updated' || k === 'created' || k === 'syncError';
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const isEmpty = v => v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && !v.length);
+function stable(v) {            // a comparable form: sorted keys, empty values and server-filled fields left out
+  if (Array.isArray(v)) return v.map(stable);
+  if (isObj(v)) { const o = {}; Object.keys(v).sort().forEach(k => { if (!serverKey(k) && !isEmpty(v[k])) o[k] = stable(v[k]); }); return o; }
+  return v;
+}
+const same = (a, b) => (isEmpty(a) && isEmpty(b)) || JSON.stringify(stable(a)) === JSON.stringify(stable(b));
+const idList = a => Array.isArray(a) && a.every(x => isObj(x) && x.id);
+
+// Three-way merge of two versions of a job against the version they both started from.
+// Returns { merged, conflicts }. Each conflict: { path: [names], mine, theirs, set(v) }. The merged job holds "mine" for every
+// conflict until set() is called with the chosen value (undefined means the item is removed).
+function mergeJob(base, mine, theirs) {
+  const conflicts = [];
+  const merged = mergeVal(base, mine, theirs, [], () => {}, conflicts);
+  return { merged: merged, conflicts: conflicts };
+}
+function mergeVal(b, m, t, path, set, conflicts) {
+  if (same(m, t)) return m;
+  if (same(b, m)) return t;
+  if (same(b, t)) return m;
+  if (isObj(m) && isObj(t) && (b === undefined || b === null || isObj(b))) return mergeObj(b || {}, m, t, path, conflicts);
+  if (idList(m) && idList(t) && (isEmpty(b) || idList(b))) return mergeList(b || [], m, t, path, conflicts);
+  conflicts.push({ path: path, mine: m, theirs: t, set: set });
+  return m;
+}
+function mergeObj(b, m, t, path, conflicts) {
+  const out = {};
+  Object.keys(m).concat(Object.keys(t)).forEach(k => {
+    if (k in out) return;
+    if (serverKey(k)) { out[k] = k in t ? t[k] : m[k]; return; }
+    out[k] = mergeVal(b[k], m[k], t[k], path.concat(k), v => { out[k] = v; }, conflicts);
+  });
+  return out;
+}
+function mergeList(b, m, t, path, conflicts) {
+  const out = [], find = (a, id) => a.find(x => x.id === id);
+  const ids = m.map(x => x.id).concat(t.map(x => x.id).filter(id => !find(m, id)));
+  ids.forEach(id => {
+    const bi = find(b, id), mi = find(m, id), ti = find(t, id), at = out.length, p = path.concat({ id: id });
+    if (mi && ti) { out.push(mergeVal(bi, mi, ti, p, v => { out[at] = v; }, conflicts)); return; }
+    if (mi) {                         // not on the server any more
+      if (!bi) out.push(mi);          // added by me
+      else if (same(bi, mi)) return;  // deleted there, untouched here: stays deleted
+      else { out.push(mi); conflicts.push({ path: p, mine: mi, theirs: undefined, set: v => { out[at] = v; } }); }   // edited here, deleted there
+      return;
+    }
+    if (!bi) out.push(ti);            // added there
+    else if (same(bi, ti)) return;    // deleted here, untouched there: stays deleted
+    else { out.push(undefined); conflicts.push({ path: p, mine: undefined, theirs: ti, set: v => { out[at] = v; } }); }     // deleted here, edited there
+  });
+  return out;
+}
+function compact(v) {                 // drop the removed (undefined) items left by resolved conflicts
+  if (Array.isArray(v)) { const a = v.filter(x => x !== undefined); a.forEach(compact); v.length = 0; a.forEach(x => v.push(x)); }
+  else if (isObj(v)) Object.keys(v).forEach(k => compact(v[k]));
+  return v;
+}
+function replaceJob(j, next) { Object.keys(j).forEach(k => delete j[k]); Object.assign(j, next); }
+function normServer(job) { const c = snap(job); (c.legs || []).forEach(splitLeg); (c.flights || []).forEach(fixTravel); return c; }
+
+// ---- showing a conflict ----
+const FIELD_NAMES = { title: 'Title', notes: 'Notes', start: 'Start date', end: 'End date', startDate: 'Start date', endDate: 'End date', startTime: 'Start time', endTime: 'End time',
+  legs: 'Flight legs', flights: 'Travel', stays: 'Accommodation', tasks: 'Checklist', time: 'Departure time (UTC)', arrive: 'Arrival time (UTC)', from: 'From', to: 'To', date: 'Date',
+  reason: 'Reason for visit', aircraftId: 'Aircraft', crewIds: 'Crew', paxIds: 'Passengers', gar: 'UK GAR submitted', garFr: 'French GAR submitted', planMade: 'Flight plan created',
+  plan: 'Flight plan filed', handling: 'Handling arranged', done: 'Done', label: 'Label', notNeeded: 'Accommodation not required', status: 'Status' };
+const nice = k => FIELD_NAMES[k] || String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+function itemName(it) {
+  if (!isObj(it)) return '';
+  return it.label || it.route || (it.from && it.to ? it.from + ' > ' + it.to : '') || it.place || it.name || it.title || it.hotel || '';
+}
+function pathText(path, job) {
+  const parts = []; let cur = job;
+  path.forEach(seg => {
+    if (isObj(seg)) { const it = Array.isArray(cur) && cur.find(x => x.id === seg.id); const n = itemName(it); parts.push(n ? '“' + n + '”' : 'item'); cur = it; }
+    else { parts.push(nice(seg)); cur = cur && cur[seg]; }
+  });
+  return parts.join(' › ');
+}
+function showVal(v, key) {
+  if (v === undefined) return '(deleted)';
+  if (isEmpty(v) && v !== true) return '(empty)';
+  if (v === true) return '✓ yes';
+  if (key === 'aircraftId') { const a = (S.dir.aircraft || []).find(x => x.id === v); return a ? a.reg : String(v); }
+  if (Array.isArray(v)) return v.map(x => { const p = (S.dir.people || []).find(q => q.id === x); return p ? personName(p) : isObj(x) ? (itemName(x) || 'item') : String(x); }).join(', ');
+  if (isObj(v)) return itemName(v) || 'item';
+  return String(v);
+}
+
+// ---- state of the queue ----
+function queuedIds() { return Object.keys(getQueue()).filter(id => !S.conflicts[id]); }
+function updateSyncBar() {
+  const el = $('#syncbar'); if (!el) return;
+  const nc = Object.keys(S.conflicts).length, nq = queuedIds().length;
+  let h = '';
+  if (nc) h = '<div class="syncbar bad"><span>⚠ ' + (nc === 1 ? 'A job was' : nc + ' jobs were') + ' changed in two places. Needs your decision.</span><button class="btn" data-act="cf-open">Resolve</button></div>';
+  else if (net.offline || S.offlineCopy) h = '<div class="syncbar"><span>' + (S.offlineCopy ? 'Offline: showing your last saved copy. ' : 'Offline. ') +
+    (nq ? nq + (nq === 1 ? ' job has' : ' jobs have') + ' changes saved on this device, waiting to upload.' : 'Nothing waiting to upload.') + '</span><button class="btn" data-act="sync-retry">Retry now</button></div>';
+  else if (nq) h = '<div class="syncbar"><span>' + nq + (nq === 1 ? ' job has' : ' jobs have') + ' changes waiting to upload.</span><button class="btn" data-act="sync-retry">Upload now</button></div>';
+  if (el.dataset.html === h) return;           // unchanged: don't rebuild the bar, or a tap on its button can be lost mid-press
+  el.dataset.html = h; el.innerHTML = h;
+  document.documentElement.style.setProperty('--syncH', el.offsetHeight + 'px');
+}
+function setOffline(on) {
+  const was = net.offline; net.offline = on;
+  clearInterval(net.timer); net.timer = null;
+  if (on) net.timer = setInterval(() => syncNow(false), 20000);
+  if (on && !was) toast('No signal. Your changes are saved on this device and will upload when the connection returns.', '');
+  if (!on && was && !S.offlineCopy) toast('Back online', '');
+  updateSyncBar();
+}
+const isOfflineErr = e => !!e && e.code === 'network';
+async function syncNow(manual) {
+  if (S.offlineCopy) { await load(); if (manual && S.offlineCopy) toast('Still no signal', ''); return; }
+  const ids = queuedIds();
+  if (!ids.length) { setOffline(false); return; }
+  net.offline = false;
+  for (const id of ids) { if (findJob(id)) await doSave(id, true); }
+  if (manual) toast(net.offline ? 'Still no signal' : '', '');
+}
+window.addEventListener('online', () => syncNow(false));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (net.offline || S.offlineCopy || queuedIds().length)) syncNow(false); });
+
+// ---- conflicts ----
+function openConflict(id, server) {
+  const j = findJob(id); if (!j) return;
+  const theirs = normServer(server), base = bases[id] ? JSON.parse(bases[id]) : {};
+  const r = mergeJob(base, snap(j), theirs);
+  if (!r.conflicts.length) {                  // nothing both sides changed: merge quietly and upload
+    replaceJob(j, r.merged); j.updated = theirs.updated; bases[id] = JSON.stringify(theirs);
+    stash(id); toast('This job had also been changed elsewhere. The changes were merged.', '');
+    return true;
+  }
+  S.conflicts[id] = { id: id, title: j.title || 'Job', base: base, theirs: theirs, merged: r.merged, items: r.conflicts, choice: [], mine: snap(j) };
+  setChip('conflict'); updateSyncBar();
+  return false;
+}
+// After the page is (re)loaded from the server: put back any edits that never reached it.
+function reconcileQueue() {
+  const q = getQueue(), toSave = [];
+  Object.keys(q).forEach(id => {
+    const e = q[id], j = S.active.find(x => x.id === id);
+    if (!j) { delete q[id]; toast('A job you changed offline is no longer active, so those changes were not applied.', 'err'); return; }
+    const theirs = snap(j), base = e.base || theirs;
+    if (same(base, e.job)) { delete q[id]; return; }
+    const r = mergeJob(base, e.job, theirs);
+    if (r.conflicts.length) {
+      S.conflicts[id] = { id: id, title: e.title || j.title || 'Job', base: base, theirs: theirs, merged: r.merged, items: r.conflicts, choice: [], mine: e.job };
+    } else { replaceJob(j, r.merged); j.updated = theirs.updated; toSave.push(id); }
+  });
+  saveQueue();
+  return toSave;
+}
+function cfSides(c, i) {
+  const key = c.items[i].path.filter(s => !isObj(s)).pop();
+  return { mine: showVal(c.items[i].mine, key), theirs: showVal(c.items[i].theirs, key) };
+}
+function renderConflict(app, id) {
+  const c = S.conflicts[id];
+  const all = c.items.every((_, i) => c.choice[i]);
+  const head = '<header class="bar"><button class="btn ghost" data-act="back">← Jobs</button><b>Needs your decision</b></header>';
+  const cards = c.items.map((it, i) => {
+    const s = cfSides(c, i), ch = c.choice[i];
+    return '<div class="card cf"><div class="t">' + esc(pathText(it.path, c.theirs) || pathText(it.path, c.mine) || 'Job') + '</div>' +
+      '<button class="cfopt' + (ch === 'm' ? ' on' : '') + '" data-act="cf-pick" data-i="' + i + '" data-side="m"><span class="small">Keep mine (changed on this device)</span><b>' + esc(s.mine) + '</b></button>' +
+      '<button class="cfopt' + (ch === 't' ? ' on' : '') + '" data-act="cf-pick" data-i="' + i + '" data-side="t"><span class="small">Keep theirs (saved on the server)</span><b>' + esc(s.theirs) + '</b></button></div>';
+  }).join('');
+  app.innerHTML = head + '<main><h2 class="sec">“' + esc(c.title) + '”</h2>' +
+    '<p>This job was changed on this device and also somewhere else (another device, or before your signal returned). Everything only one side changed has been merged. ' +
+    (c.items.length === 1 ? 'One thing was' : c.items.length + ' things were') + ' changed on <b>both</b> sides, so choose which to keep.</p>' +
+    '<div class="actions"><button class="btn" data-act="cf-all" data-side="m">Keep all mine</button><button class="btn" data-act="cf-all" data-side="t">Keep all theirs</button></div>' +
+    cards +
+    '<button class="btn primary block" data-act="cf-apply"' + (all ? '' : ' disabled') + '>' + (all ? 'Save my choices' : 'Choose one for each item above') + '</button>' +
+    '<button class="btn ghost block" data-act="cf-discard">Discard my changes and use the server version</button></main>';
 }
 
 // ---------- rendering: list ----------
@@ -919,7 +1141,7 @@ function render() {
       : '<div class="empty">Loading\u2026</div>';
     return;
   }
-  if (S.openId === 'inv') renderInvoice(app); else if (S.openId === 'dir') renderDir(app); else if (S.openId === 'import') renderImport(app); else if (S.openId === 'draft') renderNew(app); else if (S.openId) renderDetail(app); else renderList(app);
+  if (S.openId && S.conflicts[S.openId]) renderConflict(app, S.openId); else if (S.openId === 'inv') renderInvoice(app); else if (S.openId === 'dir') renderDir(app); else if (S.openId === 'import') renderImport(app); else if (S.openId === 'draft') renderNew(app); else if (S.openId) renderDetail(app); else renderList(app);
   window.scrollTo(0, y);
 }
 
@@ -1044,6 +1266,7 @@ function moveToArchive(j) {
   S.archive.push(j);
 }
 function replaceActive(job) {
+  bases[job.id] = JSON.stringify(normServer(job));
   S.archive = S.archive.filter(x => x.id !== job.id);
   const i = S.active.findIndex(x => x.id === job.id);
   if (i >= 0) S.active[i] = job; else S.active.push(job);
@@ -1086,7 +1309,7 @@ const actions = {
       S.dirEdit = null; render();
     }).catch(e => toast(e.message || String(e), 'err'));
   },
-  'dir-save-settings'() { busy(() => api('saveGarSettings', { contact: val('gsContact'), address: val('gsAddress') })).then(s => { S.dir.garSettings = s; toast('Saved', ''); }).catch(e => toast(e.message || String(e), 'err')); },
+  'dir-save-settings'() { busy(() => api('saveGarSettings', { contact: val('gsContact'), address: val('gsAddress'), defaultCrewId: val('gsCrew') })).then(s => { S.dir.garSettings = s; toast('Saved', ''); }).catch(e => toast(e.message || String(e), 'err')); },
   'dir-save-biz'() {
     busy(() => api('saveBusinessSettings', { name: val('bName'), reviewEmail: val('bReview'), address: val('bAddress'), email: val('bEmail'), phone: val('bPhone'), bankAccountName: val('bBankName'), sortCode: val('bSort'),
       accountNumber: val('bAcc'), companyNo: val('bCoNo'), terms: val('bTerms'), footer: val('bFooter') }))
@@ -1099,7 +1322,7 @@ const actions = {
   'save-job'() {   // jobs also save themselves as you type; this saves right now and says so
     const j = findJob(S.openId); if (!j) return;
     const errs = jobErrors(j); if (errs.length) { toast('Not saved yet: ' + errs[0], 'err'); return; }
-    busy(async () => { scheduleSave(j.id, 0); await flush(j.id); toast(chip === 'saved' ? 'Saved ✓' : 'Could not save – see the message above', chip === 'saved' ? '' : 'err'); });
+    busy(async () => { scheduleSave(j.id, 0); await flush(j.id); toast(chip === 'saved' ? 'Saved ✓' : chip === 'offline' ? 'No signal. Kept on this device, it will upload when you are back online.' : chip === 'conflict' ? 'This job changed elsewhere. Please resolve it.' : 'Could not save – see the message above', chip === 'saved' ? '' : chip === 'offline' ? '' : 'err'); });
   },
   'make-gar-fr'(t) { const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.dataset.id); if (l) downloadFrenchGar(j, l); },
   'make-gar'(t) { const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.dataset.id); if (l) downloadGar(j, l); },
@@ -1108,6 +1331,23 @@ const actions = {
   'import-pick'() { $('#impFile').click(); },
   'import-go'() { importGo(); },
   refresh() { load(); },
+  'sync-retry'() { syncNow(true); },
+  'cf-open'() { const id = Object.keys(S.conflicts)[0]; if (id) { S.openId = id; window.scrollTo(0, 0); render(); } },
+  'cf-pick'(t) { const c = S.conflicts[S.openId]; if (c) { c.choice[+t.dataset.i] = t.dataset.side; render(); } },
+  'cf-all'(t) { const c = S.conflicts[S.openId]; if (c) { c.items.forEach((_, i) => { c.choice[i] = t.dataset.side; }); render(); } },
+  'cf-apply'() {
+    const id = S.openId, c = S.conflicts[id], j = findJob(id);
+    if (!c || !j || !c.items.every((_, i) => c.choice[i])) return;
+    c.items.forEach((it, i) => it.set(c.choice[i] === 't' ? it.theirs : it.mine));
+    replaceJob(j, compact(c.merged)); j.updated = c.theirs.updated; bases[id] = JSON.stringify(c.theirs);
+    delete S.conflicts[id]; S.openId = id; render(); window.scrollTo(0, 0);
+    toast('Your choices are saved. Uploading\u2026', ''); scheduleSave(id, 0);
+  },
+  async 'cf-discard'() {
+    const id = S.openId, c = S.conflicts[id], j = findJob(id); if (!c || !j) return;
+    if (!await askConfirm('Discard your changes?', 'Everything you changed on this device for this job will be lost, and the version on the server is kept.', 'Discard my changes', true)) return;
+    replaceJob(j, snap(c.theirs)); bases[id] = JSON.stringify(c.theirs); delete S.conflicts[id]; unstash(id); S.openId = null; chip = ''; render();
+  },
   async connect() {
     const url = ($('#cxUrl').value || '').trim(), key = $('#cxKey').value;
     S.cxUrl = url;
@@ -1239,7 +1479,7 @@ async function saveDraft() {
   await busy(async () => {
     try {
       const job = await api('createJob', data);
-      S.active.push(job); S.draft = null; S.openId = null; S.tab = 'active'; render();
+      bases[job.id] = JSON.stringify(normServer(job)); S.active.push(job); S.draft = null; S.openId = null; S.tab = 'active'; render();
       toast(job.syncError || (job.eventId
         ? 'Saved as ' + job.status + ' and added to your calendar (' + (S.colours[job.status] || '') + ')'
         : 'Saved as ' + job.status + ' – add a start date to put it on the calendar'), job.syncError ? 'err' : '');
@@ -1601,7 +1841,7 @@ function ensureDir() {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const expiryFlag = iso => { if (!iso) return ''; if (iso < todayISO()) return ' <span class="fpstat late">EXPIRED</span>'; const d = new Date(todayISO() + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 7); return iso <= d.toISOString().slice(0, 10) ? ' <span class="fpstat prompt">EXPIRES WITHIN 7 MONTHS</span>' : ''; };
 const personName = p => (p.forenames ? p.forenames + ' ' : '') + p.surname;
-const APP_VERSION = '2026.12.01';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
+const APP_VERSION = '2026.12.04';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
 async function copyText(s) {
   try { await navigator.clipboard.writeText(s); return true; } catch (e) { /* older browser: fall back below */ }
   try { const ta = document.createElement('textarea'); ta.value = s; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
@@ -1685,6 +1925,7 @@ function renderDir(app) {
   ensureDir();
   const D = S.dir, view = S.dirView;
   const head = '<header class="bar"><button class="btn ghost" data-act="dir-close">← Jobs</button><b>Setup</b></header>';
+  const byNameG = (a, b) => (a.surname + a.forenames).localeCompare(b.surname + b.forenames);
   const tabs = '<nav class="tabs sub">' + [['people', 'People'], ['aircraft', 'Aircraft'], ['settings', 'GAR'], ['clients', 'Clients'], ['biz', 'Invoicing'], ['log', 'Log']].map(t =>
     '<div class="tab ' + (view === t[0] ? 'on' : '') + '" data-act="dir-tab" data-view="' + t[0] + '">' + t[1] + '</div>').join('') + '</nav>';
   let body = '';
@@ -1721,7 +1962,9 @@ function renderDir(app) {
       (!L ? '<p class="small">Loading…</p>' : L.error ? '<p class="fpstat late">' + esc(L.error) + '</p>' : !L.rows.length ? '<div class="empty">Nothing logged yet.</div>' :
         L.rows.slice(0, 150).map(r => '<div class="logrow' + (/ERROR|error/.test(r[2]) ? ' bad' : '') + '"><div class="small"><b>' + esc(r[0]) + '</b> · ' + esc(r[2]) + (r[3] ? ' · ' + esc(r[3]) : '') + '</div><div>' + esc(r[4]) + '</div></div>').join(''));
   } else {
+    const crewOpts = (D.people || []).filter(p => p.role === 'crew').sort(byNameG).map(p => '<option value="' + esc(p.id) + '"' + (defaultCrew(D) === p ? ' selected' : '') + '>' + esc(personName(p)) + '</option>').join('');
     body = '<p class="small">Put on every GAR as the responsible person. The form allows 70 characters for the contact.</p>' +
+      '<label class="fld"><span>Who are you? (default crew / Pilot-PIC on every job)</span><select id="gsCrew">' + (crewOpts || '<option value="">Add yourself as crew first</option>') + '</select></label>' +
       fld('Contact number and email', 'id="gsContact" data-nocaps maxlength="70" placeholder="+44 7700 900123 name@example.com"', D.garSettings.contact) +
       fld('Responsible person address', 'id="gsAddress" placeholder="Name, street, town, postcode"', D.garSettings.address) +
       '<button class="btn primary block" data-act="dir-save-settings">Save</button>';
@@ -2316,7 +2559,7 @@ async function importGo() {
   S.imp = null; S.openId = null; S.tab = 'active'; render();
   toast('Imported ' + done + ' job' + (done === 1 ? '' : 's') + ' – confirmed ones are on your calendar', '');
 }
-if (window.PILOT_MOCK) window.PILOT_TEST = { clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, APP_VERSION, logLines, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
+if (window.PILOT_MOCK) window.PILOT_TEST = { mergeJob, compact, same, getQueue, stash, S, doSave, syncNow, net, bases, scheduleSave, saving, load, renderConflict, clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, APP_VERSION, logLines, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.addperson && el.value && S.openId) {            // add a crew member / passenger to a leg
@@ -2332,6 +2575,7 @@ document.addEventListener('change', e => {
 // ---------- boot ----------
 // fromConnect = true when the person has just typed an address/passcode, so any failure goes back to that form
 async function load(fromConnect) {
+  let toResave = [];
   if (!window.PILOT_MOCK) {
     const c = getCfg();
     if (!c || !c.key) { S.needConnect = true; render(); return; }      // first visit on this device
@@ -2339,8 +2583,12 @@ async function load(fromConnect) {
   try {
     const r = await api('getAll');
     S.active = r.active; S.archive = r.archive; S.appUrl = r.appUrl; S.invoices = r.invoices || [];
-    S.active.concat(S.archive).forEach(j => { (j.legs || []).forEach(splitLeg); (j.flights || []).forEach(fixTravel); });
+    S.active.concat(S.archive).forEach(j => { (j.legs || []).forEach(splitLeg); (j.flights || []).forEach(fixTravel); bases[j.id] = JSON.stringify(j); });
     S.calendarName = r.calendarName; S.reminders = r.reminderMinutes; S.colours = r.colours;
+    S.offlineCopy = ''; S.conflicts = {};
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: new Date().toISOString(), active: S.active, appUrl: S.appUrl, calendarName: S.calendarName, reminders: S.reminders, colours: S.colours })); } catch (e2) { /* no copy kept */ }
+    if (net.offline) setOffline(false);
+    toResave = reconcileQueue() || [];
     S.loaded = true; S.error = ''; S.needConnect = false; S.connectError = '';
     if (OPEN_JOB_ID && !S.opened) { S.opened = true; if (findJob(OPEN_JOB_ID)) S.openId = OPEN_JOB_ID; }
   } catch (e) {
@@ -2348,6 +2596,9 @@ async function load(fromConnect) {
       const c = getCfg();
       if (c && e.code !== 'locked') setCfg({ url: c.url, key: '' });   // forget a rejected passcode (but keep the address)
       S.loaded = false; S.needConnect = true; S.connectError = e.message;
+    } else if (isOfflineErr(e) && !fromConnect && (S.loaded || useCachedCopy())) {
+      setOffline(true);
+      if (S.loaded && !S.offlineCopy) toast(e.message, 'err');           // a refresh failed: keep showing what we have
     } else if (fromConnect) {
       S.loaded = false; S.needConnect = true; S.connectError = e.message;
     } else if (S.loaded) {
@@ -2357,6 +2608,21 @@ async function load(fromConnect) {
     }
   }
   render();
+  updateSyncBar();
+  toResave.forEach(id => scheduleSave(id, 0));                           // edits that never reached the server go up now
+  if (Object.keys(S.conflicts).length) { const id = Object.keys(S.conflicts)[0]; toast('A job was changed in two places. Please resolve it.', 'err'); }
+}
+// No signal at all when the page opens: show the last copy of the jobs this device saw, with any unsent edits applied on top.
+function useCachedCopy() {
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (e) { c = null; }
+  if (!c || !Array.isArray(c.active)) return false;
+  S.active = c.active; S.archive = []; S.invoices = []; S.appUrl = c.appUrl || ''; S.calendarName = c.calendarName; S.reminders = c.reminders; S.colours = c.colours;
+  S.active.forEach(j => { bases[j.id] = JSON.stringify(j); });
+  const q = getQueue();
+  Object.keys(q).forEach(id => { const j = S.active.find(x => x.id === id); if (j) { if (q[id].base) bases[id] = JSON.stringify(q[id].base); replaceJob(j, q[id].job); } });
+  S.offlineCopy = c.at || 'earlier'; S.loaded = true; S.error = ''; S.needConnect = false;
+  return true;
 }
 render();
 load();
