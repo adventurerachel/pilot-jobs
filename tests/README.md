@@ -12,4 +12,6 @@ What it covers: the calendar holds only flight legs, travel and accommodation (n
 
 `test_offline.js` tests the page itself for the offline queue and conflict resolution. It needs Playwright (a browser-driving tool); run `NODE_PATH=<where playwright is installed> node tests/test_offline.js` (it serves the page from a small local web server and drives a real browser). It ends with `ALL OFFLINE TESTS PASSED`.
 
+`test_list.js` tests the landing page sections (upcoming / tentative / completed, and the rule for when a job counts as flown) and that both GAR buttons show on every leg. Run it the same way; it ends with `ALL LIST TESTS PASSED`.
+
 Not covered yet: the rest of the page (`index.html`). Those checks were lost when my working environment was reset and need rebuilding; until then the manual test sheets in `uat/` are the safety net.
