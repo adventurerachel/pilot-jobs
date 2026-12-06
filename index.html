@@ -59,11 +59,12 @@ h2.sec{font-size:1rem;margin:22px 0 4px;display:flex;align-items:center;gap:8px}
 h2.sec small{color:var(--muted);font-weight:500}
 h3{font-size:1rem;margin:0 0 6px}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
-.dot.tentative{background:var(--tent)} .dot.confirmed{background:var(--conf)}
+.dot.tentative{background:var(--tent)} .dot.confirmed{background:var(--conf)} .dot.completed{background:var(--muted)}
+.empty.slim{padding:10px 0;text-align:left;font-size:.92rem} .secnote{margin:-4px 0 8px}
 .small{font-size:.9rem;color:var(--muted)}
 .warn{color:var(--warn);font-weight:600}
 .logrow{border-bottom:1px solid var(--line,#ddd);padding:6px 2px;font-size:.9rem;word-break:break-word}.logrow.bad{color:var(--warn)}
-.ftime{color:var(--primary);font-weight:700;margin-left:4px}.nreq{display:flex;align-items:center;gap:8px;font-size:.95rem;padding:2px 4px 10px 12px;min-height:36px}.nreq input{width:22px;height:22px}
+.ftime{color:var(--primary);font-weight:700;margin-left:4px}.aname{color:var(--primary);font-weight:600;margin-left:6px;font-size:.88em}.nreq{display:flex;align-items:center;gap:8px;font-size:.95rem;padding:2px 4px 10px 12px;min-height:36px}.nreq input{width:22px;height:22px}
 .syncbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;background:var(--card);color:var(--text);border-bottom:3px solid var(--warn);font-size:.92rem}
 .syncbar.bad{border-bottom-color:var(--danger);font-weight:600}.syncbar .btn{white-space:nowrap}
 #syncbar{position:sticky;top:0;z-index:20}
@@ -135,7 +136,6 @@ button.card.plain{display:block;width:100%;text-align:left;font:inherit;color:in
 .tabs.sub .tab{padding:7px;font-size:.9rem}
 .todo{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 12px;margin:8px 0}
 .todo.done{opacity:.5}
-.todo.done b{text-decoration:line-through}
 .todo-t{flex:1;cursor:pointer;min-height:44px;display:flex;flex-direction:column;justify-content:center;overflow-wrap:anywhere}
 .todo-t .sum{font-size:.9rem;color:var(--muted)}
 .empty{text-align:center;color:var(--muted);padding:48px 10px}
@@ -181,7 +181,7 @@ input[type=text]:not([data-nocaps]),input:not([type]):not([data-nocaps]),textare
 .item-t.static{cursor:default}
 .tapcue{color:var(--primary);text-decoration:underline;text-underline-offset:2px;font-weight:600}
 .item-t .sum{font-size:.9rem;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
-.item.done .item-t b{color:var(--muted);text-decoration:line-through}
+.item.done .item-t b{color:var(--muted)}
 .item-b{padding:4px 12px 12px;border-top:1px solid var(--line)}
 .sect>.btn{margin-top:4px}
 .addtask{display:flex;gap:8px;margin-top:6px}
@@ -310,7 +310,7 @@ function nightsBetween(a, b) {
   return n > 0 ? n : 0;
 }
 // ---- deadline windows for flight plans and GARs (all times UTC) ----
-const DNAME = { gar: 'GAR', garFr: 'French GAR' };
+const DNAME = { gar: 'GAR', garFr: 'GENDEC' };
 function legDep(l) {
   if (!l.date || !l.time) return null;
   const p = l.date.split('-').map(Number), q = l.time.split(':').map(Number);
@@ -332,7 +332,7 @@ function icaoJur(code) {
   if (c === 'EGYP') return 'OTHER';
   return c.startsWith('EG') ? 'UK' : c.startsWith('LF') ? 'FR' : 'OTHER';
 }
-// Which GARs a flight needs, from its two airports: a UK GAR when exactly one end is in the UK, a French GAR when exactly one end is in France.
+// Which GARs a flight needs, from its two airports: a UK GAR when exactly one end is in the UK, a GENDEC when exactly one end is in France.
 // null until both airports are entered.
 function garNeeds(l) {
   const a = icaoJur(l.from), b = icaoJur(l.to);
@@ -352,8 +352,26 @@ function garSteps(l) {
   if (!n) return [{ kind: 'gar', field: 'gar', label: 'GAR submitted' }];
   const out = [];
   if (n.uk) out.push({ kind: 'gar', field: 'gar', label: 'UK GAR submitted' });
-  if (n.fr) out.push({ kind: 'garFr', field: 'garFr', label: 'French GAR submitted' });
+  if (n.fr) out.push({ kind: 'garFr', field: 'garFr', label: 'GENDEC submitted' });
   return out;
+}
+// Airport names for ICAO codes, from airports.json next to this page (OurAirports data, public domain). Kept on the device after the first
+// load so names still show with no signal. Without the file the app works as before, just with the codes.
+const AIRPORTS_URL = 'airports.json', AIRPORTS_KEY = 'pilotjobs.airports.v1';
+let AIRPORTS = null;
+try { AIRPORTS = JSON.parse(localStorage.getItem(AIRPORTS_KEY) || 'null'); } catch (e) { AIRPORTS = null; }
+const airportName = c => (AIRPORTS && AIRPORTS[String(c || '').toUpperCase()]) || '';
+const withName = c => c ? c + (airportName(c) ? ' ' + airportName(c) : '') : '';
+const routeNamed = l => (l.from || l.to) ? [withName(l.from), withName(l.to)].filter(Boolean).join(' \u2192 ') : (l.route || '');
+async function loadAirports() {
+  if (AIRPORTS) return;
+  try {
+    const r = await fetch(AIRPORTS_URL); if (!r.ok) return;
+    const d = await r.json(); if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+    AIRPORTS = d;
+    try { localStorage.setItem(AIRPORTS_KEY, JSON.stringify(d)); } catch (e) { /* not kept offline */ }
+    const a = document.activeElement; if (S.loaded && !(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) render();
+  } catch (e) { /* no names: fine */ }
 }
 const joinRoute = l => l.from && l.to ? l.from + ' \u2192 ' + l.to : (l.from || l.to || '');
 // Older legs stored one "route" string: split "EGKB > LFMN" into the two fields when the page loads them.
@@ -369,17 +387,17 @@ function splitLeg(l) {
   return l;
 }
 // GAR deadlines, all worked out from the airports and the departure:
-//   UK GAR: at least 2 h before departure.   French GAR: at least 48 h before departure on a Saturday or Sunday, 24 h on a weekday (Paris time).
+//   UK GAR: at least 2 h before departure.   GENDEC: at least 48 h before departure on a Saturday or Sunday, 24 h on a weekday (Paris time).
 function legRule(l, kind) {
   const n = garNeeds(l);
   if (!n) return null;
   if (kind === 'gar') return n.uk ? { earliest: '', latest: 2, note: 'UK GAR: submit at least 2 h before departure.' } : null;
   if (!n.fr) return null;
-  if (!l.date) return { earliest: '', latest: 24, note: 'French GAR: 24 h before departure on a weekday, 48 h on a weekend. Add the departure date.' };
+  if (!l.date) return { earliest: '', latest: 24, note: 'GENDEC: 24 h before departure on a weekday, 48 h on a weekend. Add the departure date.' };
   const dep = legDep({ date: l.date, time: l.time || '12:00' });
   return parisWeekend(dep)
-    ? { earliest: '', latest: 48, note: 'French GAR, weekend departure: submit at least 48 h before departure.' }
-    : { earliest: '', latest: 24, note: 'French GAR, weekday departure: submit at least 24 h before departure.' };
+    ? { earliest: '', latest: 48, note: 'GENDEC, weekend departure: submit at least 48 h before departure.' }
+    : { earliest: '', latest: 24, note: 'GENDEC, weekday departure: submit at least 24 h before departure.' };
 }
 function legWindow(l, kind) {
   const rule = legRule(l, kind), dep = legDep(l);
@@ -396,7 +414,7 @@ function human(ms) {
 }
 // kind: 'gar' (UK) | 'garFr' (French).  level: ok | info | prompt | late | soon | open | past
 function legStatus(l, kind) {
-  const fr = kind === 'garFr', name = fr ? 'French GAR' : (garNeeds(l) ? 'UK GAR' : 'GAR');
+  const fr = kind === 'garFr', name = fr ? 'GENDEC' : (garNeeds(l) ? 'UK GAR' : 'GAR');
   if (fr ? l.garFr : l.gar) return { level: 'ok', text: name + ' submitted ✓' };
   if (!garNeeds(l)) return { level: 'info', text: 'Enter both airports and the app works out which GAR is needed. Not needed? Just tick it as done.' };
   const w = legWindow(l, kind);
@@ -426,6 +444,27 @@ function alertBanner() {
 
 const jobTitle = j => j.title || (j.notes || '').split('\n')[0].slice(0, 50) || j.location || 'Untitled job';
 const sortKey = j => (j.startDate || '0000-00-00') + (j.startTime || '');
+// When the last flight leg of a job ends (UTC, ms), or 0 if no leg has a date. A leg ends at its arrival time (the next day if that is earlier than the departure).
+function lastLegEnd(j) {
+  let best = 0;
+  (j.legs || []).forEach(l => {
+    if (!l.date) return;
+    let t = Date.parse(l.date + 'T' + (l.arrive || l.time || '23:59') + ':00Z');
+    if (isNaN(t)) return;
+    if (l.arrive && l.time && l.arrive < l.time) t += 864e5;
+    if (t > best) best = t;
+  });
+  return best;
+}
+// A confirmed job whose last flight leg is in the past: still open (invoices, expenses), but no longer an upcoming flight.
+// A job with no dated legs falls back to its end (or start) date, and counts as past only once that whole day is over.
+function isFlown(j, now) {
+  now = now || Date.now();
+  const end = lastLegEnd(j);
+  if (end) return end <= now;
+  const d = j.endDate || j.startDate;
+  return !!d && Date.parse(d + 'T23:59:59Z') < now;
+}
 const cmp = (a, b) => sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0;
 
 // ---------- state ----------
@@ -468,14 +507,14 @@ function allChecks(j) {
   const day = s => (s || '').slice(0, 10);
   j.legs.forEach(l => {
     const d = l.date || start;
-    out.push({ cat: 'create', label: 'Flight plan created' + legName(l), detail: l.route, done: l.planMade, list: 'legs', id: l.id, field: 'planMade', date: d });
-    out.push({ cat: 'plan', label: 'Flight plan filed' + legName(l), detail: l.route, done: l.plan, list: 'legs', id: l.id, field: 'plan', date: d });
+    out.push({ cat: 'create', label: 'Flight plan created' + legName(l), detail: routeNamed(l), done: l.planMade, list: 'legs', id: l.id, field: 'planMade', date: d });
+    out.push({ cat: 'plan', label: 'Flight plan filed' + legName(l), detail: routeNamed(l), done: l.plan, list: 'legs', id: l.id, field: 'plan', date: d });
     garSteps(l).forEach(step => {
       const gw = legWindow(l, step.kind);
-      out.push({ cat: 'gar', kind: step.kind, label: step.label + legName(l), detail: l.route, done: l[step.field], list: 'legs', id: l.id, field: step.field,
+      out.push({ cat: 'gar', kind: step.kind, label: step.label + legName(l), detail: routeNamed(l), done: l[step.field], list: 'legs', id: l.id, field: step.field,
         date: gw ? new Date(gw.due).toISOString().slice(0, 10) : d, leg: l });
     });
-    out.push({ cat: 'handling', label: 'Arrange handling, fuel & permits' + legName(l), detail: l.route, done: l.handling, list: 'legs', id: l.id, field: 'handling', date: d });
+    out.push({ cat: 'handling', label: 'Arrange handling, fuel & permits' + legName(l), detail: routeNamed(l), done: l.handling, list: 'legs', id: l.id, field: 'handling', date: d });
   });
   const noun = f => ({ flight: 'flight', train: 'train' }[f.mode] || 'travel');
   j.flights.filter(f => f.dir === 'out' && f.mode !== 'car').forEach(f =>
@@ -575,7 +614,7 @@ function itemSummary(list, it) {
   if (list === 'legs') {
     const steps = ['planMade', 'plan', 'handling'].concat(garSteps(it).map(s => s.field)), k = steps.filter(x => it[x]).length;
     const hot = kind => { const lv = legStatus(it, kind).level; return (lv === 'late' || lv === 'soon') && legWindow(it, kind); };
-    return [it.route || 'Route TBC', it.date ? fmtDate(it.date) + (it.time ? ' ' + it.time + 'Z' : '') : '', k + '/' + steps.length + ' done',
+    return [routeNamed(it) || 'Route TBC', it.date ? fmtDate(it.date) + (it.time ? ' ' + it.time + 'Z' : '') : '', k + '/' + steps.length + ' done',
       garSteps(it).some(s => hot(s.kind)) ? '\u26A0 GAR due' : ''].filter(Boolean).join(' \u00B7 ');
   }
   return '';
@@ -769,7 +808,7 @@ function normServer(job) { const c = snap(job); (c.legs || []).forEach(splitLeg)
 // ---- showing a conflict ----
 const FIELD_NAMES = { title: 'Title', notes: 'Notes', start: 'Start date', end: 'End date', startDate: 'Start date', endDate: 'End date', startTime: 'Start time', endTime: 'End time',
   legs: 'Flight legs', flights: 'Travel', stays: 'Accommodation', tasks: 'Checklist', time: 'Departure time (UTC)', arrive: 'Arrival time (UTC)', from: 'From', to: 'To', date: 'Date',
-  reason: 'Reason for visit', aircraftId: 'Aircraft', crewIds: 'Crew', paxIds: 'Passengers', gar: 'UK GAR submitted', garFr: 'French GAR submitted', planMade: 'Flight plan created',
+  reason: 'Reason for visit', aircraftId: 'Aircraft', crewIds: 'Crew', paxIds: 'Passengers', gar: 'UK GAR submitted', garFr: 'GENDEC submitted', planMade: 'Flight plan created',
   plan: 'Flight plan filed', handling: 'Handling arranged', done: 'Done', label: 'Label', notNeeded: 'Accommodation not required', status: 'Status' };
 const nice = k => FIELD_NAMES[k] || String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 function itemName(it) {
@@ -902,13 +941,17 @@ function card(j) {
 
 function renderList(app) {
   const tent = S.active.filter(j => j.status === 'tentative').sort(cmp);
-  const conf = S.active.filter(j => j.status === 'confirmed').sort(cmp);
+  const confAll = S.active.filter(j => j.status === 'confirmed').sort(cmp);
+  const conf = confAll.filter(j => !isFlown(j));
+  const done = confAll.filter(j => isFlown(j)).sort((a, b) => (lastLegEnd(b) || Date.parse((b.endDate || b.startDate || '') + 'T00:00:00Z') || 0) - (lastLegEnd(a) || Date.parse((a.endDate || a.startDate || '') + 'T00:00:00Z') || 0));
   const arch = S.archive.slice().sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
   let body = '';
   if (S.tab === 'active') {
-    if (!tent.length && !conf.length) body = '<div class="empty">No active jobs.<br>Tap <b>+ New job</b> to add one.</div>';
-    if (conf.length) body += '<h2 class="sec"><span class="dot confirmed"></span>Confirmed <small>' + conf.length + '</small></h2>' + conf.map(card).join('');
-    if (tent.length) body += '<h2 class="sec"><span class="dot tentative"></span>Tentative <small>' + tent.length + '</small></h2>' + tent.map(card).join('');
+    if (!tent.length && !conf.length && !done.length) body = '<div class="empty">No active jobs.<br>Tap <b>+ New job</b> to add one.</div>';
+    if (conf.length) body += '<h2 class="sec"><span class="dot confirmed"></span>Confirmed upcoming flights <small>' + conf.length + '</small></h2>' + conf.map(card).join('');
+    else if (done.length || tent.length) body += '<h2 class="sec"><span class="dot confirmed"></span>Confirmed upcoming flights <small>0</small></h2><div class="empty slim">No confirmed upcoming flights.</div>';
+    if (tent.length) body += '<h2 class="sec"><span class="dot tentative"></span>Tentative flights <small>' + tent.length + '</small></h2>' + tent.map(card).join('');
+    if (done.length) body += '<h2 class="sec"><span class="dot completed"></span>Completed flights <small>' + done.length + '</small></h2><p class="small secnote">Flown, but still open: invoices, expenses or payment to sort out.</p>' + done.map(card).join('');
   } else if (S.tab === 'todo') {
     body = todoHTML();
   } else if (S.tab === 'inv') {
@@ -923,7 +966,7 @@ function renderList(app) {
     '<button class="icon setupbtn" data-act="dir-open" aria-label="Setup: people, aircraft, clients and invoicing" title="Setup: people, aircraft, clients and invoicing"><span class="gi">\u2699</span><span class="tl">Setup</span></button>' +
     '<button class="icon" data-act="refresh" aria-label="Refresh">\u21BB</button>' +
     '<button class="btn primary" data-act="new">+ New job</button></div></header>' +
-    '<nav class="tabs"><div class="tab ' + (S.tab === 'active' ? 'on' : '') + '" data-act="tab" data-tab="active">Active (' + (tent.length + conf.length) + ')</div>' +
+    '<nav class="tabs"><div class="tab ' + (S.tab === 'active' ? 'on' : '') + '" data-act="tab" data-tab="active">Active (' + (tent.length + conf.length + done.length) + ')</div>' +
     '<div class="tab ' + (S.tab === 'todo' ? 'on' : '') + '" data-act="tab" data-tab="todo">To do (' + todoCount + ')</div>' +
     '<div class="tab ' + (S.tab === 'archive' ? 'on' : '') + '" data-act="tab" data-tab="archive">Archive (' + arch.length + ')</div>' +
     '<div class="tab ' + (S.tab === 'inv' ? 'on' : '') + '" data-act="tab" data-tab="inv">Invoices' + (unpaidCount ? ' (' + unpaidCount + ')' : '') + '</div></nav>' +
@@ -978,8 +1021,8 @@ function legHTML(l, i) {
   return '<div class="item ' + (isDone('legs', l) ? 'done' : '') + '" data-list="legs" data-id="' + l.id + '">' +
     '<div class="item-h"><div class="item-t static"><b>Leg ' + (i + 1) + '</b><span class="sum" data-sum>' + esc(itemSummary('legs', l)) + '</span></div>' +
     '<button class="icon sm" data-act="del" aria-label="Remove leg">\u2715</button></div>' +
-    '<div class="item-b"><div class="grid2">' + fld('From (ICAO)', 'data-f="from" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. EGKB"', l.from) +
-    fld('To (ICAO)', 'data-f="to" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. LFMN"', l.to) + '</div>' +
+    '<div class="item-b"><div class="grid2">' + fld('From (ICAO) <b class="aname" data-aname="from">' + esc(airportName(l.from)) + '</b>', 'data-f="from" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. EGKB"', l.from) +
+    fld('To (ICAO) <b class="aname" data-aname="to">' + esc(airportName(l.to)) + '</b>', 'data-f="to" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. LFMN"', l.to) + '</div>' +
     '<div class="grid2">' + fld('Departure date', 'data-f="date"', l.date, 'date') + fld('Departure time (UTC)', 'data-f="time"', l.time, 'time') + '</div>' +
     cb('planMade', 'Flight plan created') +
     cb('plan', 'Flight plan filed') +
@@ -990,12 +1033,12 @@ function legHTML(l, i) {
 // The GAR tick-boxes for a leg: which ones are needed comes from the airports, so nothing is chosen by hand.
 function garStepsHTML(l, cb) {
   const needs = garNeeds(l);
-  if (needs && !garSteps(l).length) return '<p class="small">No GAR needed: this flight does not cross the UK or French border.</p>';
+  if (needs && !garSteps(l).length) return '<p class="small">No UK GAR or GENDEC needed: this flight does not cross the UK or French border. (You can still create either from the buttons below if you want one.)</p>';
   return garSteps(l).map(s => {
     const gs = legStatus(l, s.kind), r = legRule(l, s.kind);
     return cb(s.field, s.label) + '<p class="small" data-garnote="' + s.kind + '">' + esc(r ? r.note : '') + '</p>' +
       '<p class="fpstat ' + gs.level + '" data-gar="' + s.kind + '">' + esc(gs.text) + '</p>' +
-      (s.kind === 'garFr' ? '<p class="small">The French GAR form isn\u2019t built into the app yet: tick this once you have submitted it.</p>' : '');
+      (s.kind === 'garFr' ? '<p class="small">The GENDEC is made with the <b>Create GENDEC</b> button on this leg; tick this once you have submitted it.</p>' : '');
   }).join('');
 }
 function taskHTML(t) {
@@ -1201,6 +1244,7 @@ function onField(e) {
       if (f === 'from' || f === 'to') {
         const up = String(val).toUpperCase().replace(/[^A-Z]/g, ''); if (up !== val) el.value = up;
         it[f] = up; it.route = joinRoute(it);
+        const an = itemEl.querySelector('[data-aname="' + f + '"]'); if (an) an.textContent = airportName(up);
         if (itemEl.querySelector('[data-gars]')) {     // which GARs are needed depends on the airports: redraw that part
           const holder = itemEl.querySelector('[data-gars]');
           const cbf = (k, label) => '<label class="inline"><input type="checkbox" data-f="' + k + '" ' + (it[k] ? 'checked' : '') + '> ' + label + '</label>';
@@ -1521,7 +1565,7 @@ function garData(job, leg, dir) {
   const needs = garNeeds({ from: from, to: to });
   const ukFrom = icaoJur(from) === 'UK', ukTo = icaoJur(to) === 'UK';
   if (!/^[A-Z]{4}$/.test(from) || !/^[A-Z]{4}$/.test(to)) missing.push('From and To airports');
-  else if (needs && !needs.uk) missing.push('a UK GAR is only needed when one end of the flight is in the UK, or it is between Northern Ireland, Jersey, Guernsey and the Isle of Man');
+  else if (needs && !needs.uk) warn.push('This flight doesn\u2019t look like it needs a UK GAR (one end in the UK, or between Northern Ireland, Jersey, Guernsey and the Isle of Man). Made anyway, as you asked.');
   if (!leg.date) missing.push('departure date');
   if (!leg.time) missing.push('departure time (UTC)');
   if (!leg.arrive) missing.push('arrival time (UTC)');
@@ -1699,7 +1743,7 @@ function frGarData(job, leg, dir) {
   if (!crew.length) { const dc = defaultCrew(dir); crew = dc ? [dc] : []; }
   const pax = (leg.paxIds || []).map(byId).filter(Boolean);
   if (!/^[A-Z]{4}$/.test(from) || !/^[A-Z]{4}$/.test(to)) missing.push('From and To airports');
-  else if (!garNeeds({ from, to }).fr) missing.push('a French GAR is only needed when one end of the flight is in France');
+  else if (!garNeeds({ from, to }).fr) warn.push('This flight doesn\u2019t look like it needs a GENDEC (one end in France). Made anyway, as you asked.');
   if (!leg.date) missing.push('departure date'); if (!leg.time) missing.push('departure time (UTC)'); if (!leg.arrive) missing.push('arrival time (UTC)');
   if (!ac) missing.push('aircraft'); if (!crew.length) missing.push('at least one crew member');
   if (crew.length + pax.length > 30) missing.push('no more than 30 people');
@@ -1713,7 +1757,7 @@ function frGarData(job, leg, dir) {
   const arrDate = leg.date && leg.arrive && leg.time ? (leg.arrive < leg.time ? addDaysISO(leg.date, 1) : leg.date) : leg.date;
   const dep = localDT(leg.date, leg.time, airportTz(from)), arr = localDT(arrDate, leg.arrive, airportTz(to));
   const frEnd = icaoJur(to) === 'FR' ? to : from;
-  return { missing, warn, crew, pax, data: { from, to, dep, arr, depUtc: { date: leg.date, time: leg.time }, arrUtc: { date: arrDate, time: leg.arrive }, frEnd,
+  return { missing, warn, crew, pax, data: { from, to, dep, arr, depUtc: { date: leg.date, time: leg.time }, arrUtc: { date: arrDate, time: leg.arrive }, frEnd, fromName: airportName(from), toName: airportName(to), frName: airportName(frEnd),
     reg: ac ? ac.reg : '', type: ac ? ac.type : '', operator: operatorOf(dir, ac), mtowKg: ac ? ac.mtowKg || '' : '', contact: (dir.garSettings || {}).contact || '' } };
 }
 // One landscape A4 page (a second only if there are very many people). jsPDF's built-in font is Latin-1 only, so accents are flattened.
@@ -1728,7 +1772,7 @@ function buildFrenchGarPdf(g, JsPDF) {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(90); doc.text(L(label), x + 1.5, y + 3); doc.setTextColor(0);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(size || 10); doc.text(L(value), x + 1.5, y + h - 2.2, { maxWidth: w - 3 }); };
   let y = 23;
-  box(M, y, W - 2 * M, 10, 'AIRPORT (name and ICAO) in France', d.frEnd);
+  box(M, y, W - 2 * M, 10, 'AIRPORT (name and ICAO) in France', d.frEnd + (d.frName ? '  -  ' + d.frName : ''));
   y += 11;
   // route / date / schedule
   const cols = [M, M + 30, M + 150, M + 195]; const colW = [30, 120, 45, W - M - (M + 195)];
@@ -1736,8 +1780,8 @@ function buildFrenchGarPdf(g, JsPDF) {
   y += 6;
   const jn = c => JUR_NAME[icaoJur(c)] || 'other country';
   const fmt = iso => iso ? iso.split('-').reverse().join('/') : '';
-  [['Departure', d.from, d.dep, d.depUtc], ['Arrival', d.to, d.arr, d.arrUtc]].forEach(r => {
-    [r[0], r[1] + '  -  ' + jn(r[1]), fmt(r[2].date), r[2].time + (r[2].tz === 'UTC' ? ' UTC' : '  (' + r[3].time + ' UTC)')].forEach((v, i) => {
+  [['Departure', d.from, d.dep, d.depUtc, d.fromName], ['Arrival', d.to, d.arr, d.arrUtc, d.toName]].forEach(r => {
+    [r[0], r[1] + (r[4] ? ' ' + r[4] : '') + '  -  ' + jn(r[1]), fmt(r[2].date), r[2].time + (r[2].tz === 'UTC' ? ' UTC' : '  (' + r[3].time + ' UTC)')].forEach((v, i) => {
       doc.setDrawColor(90); doc.rect(cols[i], y, colW[i], 9); doc.setFont('helvetica', i === 0 ? 'bold' : 'normal'); doc.setFontSize(i === 0 ? 9 : 10); doc.text(L(v), cols[i] + 1.5, y + 6, { maxWidth: colW[i] - 3 }); });
     y += 9;
   });
@@ -1775,10 +1819,10 @@ async function downloadFrenchGar(job, leg) {
       await loadLib(JSPDF_URL, 'jspdf');
       const bytes = buildFrenchGarPdf(g, window.jspdf.jsPDF);
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-      a.download = 'French_GAR_' + (g.data.reg || 'aircraft') + '_' + g.data.from + '-' + g.data.to + '_' + g.data.depUtc.date + '.pdf';
+      a.download = 'GENDEC_' + (g.data.reg || 'aircraft') + '_' + g.data.from + '-' + g.data.to + '_' + g.data.depUtc.date + '.pdf';
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-      backupToDrive({ prefix: 'French-GAR_' + g.data.from + '-' + g.data.to, ext: 'pdf', bytes, aircraft: g.data.reg, date: g.data.depUtc.date });
-      toast(g.warn.length ? 'French GAR created. Check: ' + g.warn[0] : 'French GAR (PDF) created – check it, then send it as you normally do', g.warn.length ? 'err' : '');
+      backupToDrive({ prefix: 'GENDEC_' + g.data.from + '-' + g.data.to, ext: 'pdf', bytes, aircraft: g.data.reg, date: g.data.depUtc.date });
+      toast(g.warn.length ? 'GENDEC created. Check: ' + g.warn[0] : 'GENDEC (PDF) created – check it, then send it as you normally do', g.warn.length ? 'err' : '');
     } catch (e) { toast(e.message || String(e), 'err'); }
   });
 }
@@ -1841,7 +1885,7 @@ function ensureDir() {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const expiryFlag = iso => { if (!iso) return ''; if (iso < todayISO()) return ' <span class="fpstat late">EXPIRED</span>'; const d = new Date(todayISO() + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 7); return iso <= d.toISOString().slice(0, 10) ? ' <span class="fpstat prompt">EXPIRES WITHIN 7 MONTHS</span>' : ''; };
 const personName = p => (p.forenames ? p.forenames + ' ' : '') + p.surname;
-const APP_VERSION = '2026.12.04';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
+const APP_VERSION = '2026.12.06';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
 async function copyText(s) {
   try { await navigator.clipboard.writeText(s); return true; } catch (e) { /* older browser: fall back below */ }
   try { const ta = document.createElement('textarea'); ta.value = s; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
@@ -1898,7 +1942,7 @@ function peopleBlock(l, role) {
 }
 function garBox(job, l) {
   if (!S.dir.loaded) { ensureDir(); return '<div class="garbox"><p class="small">' + (S.dir.error ? 'Couldn’t load people and aircraft: ' + esc(S.dir.error) + ' <button class="linkbtn" data-act="dir-retry">Try again</button>' : 'Loading people and aircraft…') + '</p></div>'; }
-  const g = garData(job, l, S.dir), nd = garNeeds(l), fg = nd && nd.fr ? frGarData(job, l, S.dir) : null;
+  const g = garData(job, l, S.dir), nd = garNeeds(l), fg = frGarData(job, l, S.dir);
   const acOpts = '<option value="">Choose aircraft…</option>' + S.dir.aircraft.map(a => '<option value="' + a.id + '"' + (l.aircraftId === a.id ? ' selected' : '') + '>' + esc(acLabel(a)) + '</option>').join('');
   return '<div class="garbox"><b>GAR details</b>' +
     '<div class="grid2"><label class="fld"><span>Aircraft</span><select data-f="aircraftId">' + acOpts + '</select></label>' +
@@ -1908,10 +1952,10 @@ function garBox(job, l) {
     ((() => { const ac = S.dir.aircraft.find(a => a.id === l.aircraftId); if (!ac) return ''; const op = operatorOf(S.dir, ac);
       return op ? '<p class="small">Owner / operator on the GAR: <b>' + esc(op) + '</b></p>' : '<p class="small warn">No owner / operator for this aircraft – open Setup → Aircraft, pick its client and save.</p>'; })()) +
     peopleBlock(l, 'crew') + peopleBlock(l, 'pax') +
-    (!nd || nd.uk ? '<button class="btn" data-act="make-gar" data-id="' + l.id + '"' + (g.missing.length ? ' aria-disabled="true"' : '') + '>Create UK GAR file (.xlsx)</button>' +
-      (g.missing.length ? '<p class="small">Still needed: ' + esc(g.missing.join('; ')) + '.</p>' : '<p class="small">Ready. The file is the Home Office form, filled in for you to check and submit.</p>') : '') +
-    (nd && nd.fr ? '<button class="btn" data-act="make-gar-fr" data-id="' + l.id + '"' + (fg.missing.length ? ' aria-disabled="true"' : '') + '>Create French GAR (PDF)</button>' +
-      (fg.missing.length ? '<p class="small">Still needed for the French GAR: ' + esc(fg.missing.join('; ')) + '.</p>' : '<p class="small">Ready. A one-page customs form with the flight, aircraft and everyone on board, for you to check and send.</p>') : '') +
+    '<button class="btn' + (nd && nd.uk ? ' primary' : '') + '" data-act="make-gar" data-id="' + l.id + '"' + (g.missing.length ? ' aria-disabled="true"' : '') + '>Create UK GAR file (.xlsx)</button>' +
+      (g.missing.length ? '<p class="small">Still needed: ' + esc(g.missing.join('; ')) + '.</p>' : '<p class="small">' + (nd && !nd.uk ? 'Not normally needed for this flight, but you can still make one. ' : '') + 'The file is the Home Office form, filled in for you to check and submit.</p>') +
+    '<button class="btn' + (nd && nd.fr ? ' primary' : '') + '" data-act="make-gar-fr" data-id="' + l.id + '"' + (fg.missing.length ? ' aria-disabled="true"' : '') + '>Create GENDEC (PDF)</button>' +
+      (fg.missing.length ? '<p class="small">Still needed for the GENDEC: ' + esc(fg.missing.join('; ')) + '.</p>' : '<p class="small">' + (nd && !nd.fr ? 'Not normally needed for this flight, but you can still make one. ' : '') + 'A one-page form with the flight, aircraft and everyone on board, for you to check and send.</p>') +
     '</div>';
 }
 
@@ -2100,8 +2144,8 @@ const plusHour = s => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.ex
 function tentLegHTML(l, i) {
   return '<div class="item" data-list="legs" data-id="' + l.id + '"><div class="item-h"><div class="item-t static"><b>Leg ' + (i + 1) + '</b></div>' +
     '<button class="icon sm" data-act="del" aria-label="Remove leg">✕</button></div><div class="item-b"><div class="grid2">' +
-    fld('From (ICAO)', 'data-f="from" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. EGKB"', l.from) +
-    fld('To (ICAO)', 'data-f="to" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. LFMN"', l.to) + '</div><div class="grid2">' +
+    fld('From (ICAO) <b class="aname" data-aname="from">' + esc(airportName(l.from)) + '</b>', 'data-f="from" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. EGKB"', l.from) +
+    fld('To (ICAO) <b class="aname" data-aname="to">' + esc(airportName(l.to)) + '</b>', 'data-f="to" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. LFMN"', l.to) + '</div><div class="grid2">' +
     fld('Departure date', 'data-f="date"', l.date, 'date') + fld('Departure time (UTC)', 'data-f="time"', l.time, 'time') + '</div>' +
     fld('Arrival time (UTC, optional)', 'data-f="arrive"', l.arrive, 'time') +
     '<p class="small">Shows on your calendar from departure to arrival, so you can see the time between legs and jobs. If no arrival time is entered, 1 hour is blocked.</p></div></div>';
@@ -2559,7 +2603,7 @@ async function importGo() {
   S.imp = null; S.openId = null; S.tab = 'active'; render();
   toast('Imported ' + done + ' job' + (done === 1 ? '' : 's') + ' – confirmed ones are on your calendar', '');
 }
-if (window.PILOT_MOCK) window.PILOT_TEST = { mergeJob, compact, same, getQueue, stash, S, doSave, syncNow, net, bases, scheduleSave, saving, load, renderConflict, clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, APP_VERSION, logLines, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
+if (window.PILOT_MOCK) window.PILOT_TEST = { airportName, routeNamed, lastLegEnd, isFlown, mergeJob, compact, same, getQueue, stash, S, doSave, syncNow, net, bases, scheduleSave, saving, load, renderConflict, clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, APP_VERSION, logLines, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.addperson && el.value && S.openId) {            // add a crew member / passenger to a leg
@@ -2626,6 +2670,7 @@ function useCachedCopy() {
 }
 render();
 load();
+loadAirports();
 })();
 </script>
 </body>
