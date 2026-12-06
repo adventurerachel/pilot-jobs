@@ -107,7 +107,7 @@ assert.strictEqual(rem(ukEv), JSON.stringify(['popup:120', 'popup:30', 'email:12
 assert.strictEqual(ukEv.start.getTime() - 120 * 60000, Date.parse(WED + 'T06:00:00Z'), '4 h before departure'); 
 assert.strictEqual(ukEv.start.getTime() - 30 * 60000, Date.parse(WED + 'T07:30:00Z'), '2.5 h before departure');
 // French GAR keeps its own reminders
-const frEv = live().find(e => e.title.includes('FRENCH GAR DEADLINE')); assert.ok(frEv, 'French GAR deadline event');
+const frEv = live().find(e => e.title.includes('GENDEC DEADLINE')); assert.ok(frEv, 'GENDEC deadline event');
 assert.strictEqual(rem(frEv), JSON.stringify(['popup:1440', 'popup:360', 'popup:60', 'popup:15', 'email:1440']));
 
 // --- the activity log
