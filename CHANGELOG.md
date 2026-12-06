@@ -2,6 +2,19 @@
 
 Newest first. Each entry says what was asked for, what changed, and any assumption made. The version number is in `Code.gs` (`VERSION`) and `index.html` (`APP_VERSION`), shown at the bottom of the Jobs page and in Setup → Log. If the two differ, one file wasn't updated.
 
+## 2026.12.05
+
+**Asked for:** (1) rename "French GAR" to "GENDEC"; (2) the UK GAR and GENDEC buttons always available; (3) a separate "Completed flights" section on the landing page, with the top section being "Confirmed upcoming flights".
+
+**Changed:**
+- **GENDEC:** the name is used everywhere the pilot sees it: the leg's button ("Create GENDEC (PDF)") and tick-box ("GENDEC submitted"), warnings, the checklist, the calendar deadline entry ("GENDEC DEADLINE"), downloaded file names (`GENDEC_...pdf`) and the Drive backup names. The old "isn't built into the app yet" note under the tick-box (out of date) is gone.
+- **Both buttons always shown** on every leg. Where the airports say the form isn't normally needed, the button is not highlighted and says "Not normally needed for this flight, but you can still make one"; the file is made anyway with a note in the confirmation message. A form still can't be made until both airports are four-letter codes, the date and times, aircraft and crew are filled in.
+- **Landing page (Active tab):** *Confirmed upcoming flights* (soonest first), then *Tentative flights*, then *Completed flights* (most recent first, with a line saying why they are still listed). A job is "completed" when it is confirmed and its **last flight leg has arrived** (the arrival time, UTC; a leg landing after midnight counts as the next day). A job with no dated legs counts as completed once its end date (or start date) has passed. Tentative jobs stay under Tentative, even when old. Completed jobs keep their progress bar and "Next:" line, so open invoices and expenses stay visible. The Active tab count includes all three sections.
+
+**Assumptions to confirm with the pilot:** only confirmed jobs move to Completed; "last leg" means the last flight leg, not the return commercial travel; a job with no dates at all stays at the top of Confirmed upcoming flights.
+
+**Tests:** new `tests/test_list.js`; backend test updated for the new calendar entry name.
+
 ## 2026.12.04
 
 **Reported:** no notifications received for commercial-flight check-in, although GAR and flight-plan reminders arrived. The calendar entry's description said "Check-in reminders: 24 h and 4 h and 2 h" but the entry had no actual notifications.
