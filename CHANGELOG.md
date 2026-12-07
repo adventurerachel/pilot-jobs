@@ -2,6 +2,52 @@
 
 Newest first. Each entry says what was asked for, what changed, and any assumption made. The version number is in `Code.gs` (`VERSION`) and `index.html` (`APP_VERSION`), shown at the bottom of the Jobs page and in Setup → Log. If the two differ, one file wasn't updated.
 
+## 2026.12.08
+
+**Asked for:** aircraft carried to the next leg; an Undo button; GAR/GENDEC as one group under "By task"; a plane on the progress bar. Plus fixes from the 2026.12.06 test sheet.
+
+**Changed:**
+- **Aircraft:** a new leg starts with the previous leg's aircraft (still editable). Choosing an aircraft on a leg also fills it into later legs that have none yet.
+- **Undo / Redo** (job screen, top right): each burst of editing (typing in a box, ticking, removing a leg or accommodation) is one step; Undo puts the whole job back, Redo reverses it. Kept while the page is open (not after a reload). Calendar entries are re-made by the normal save, so restoring a removed leg brings its GAR/flight-plan reminders back.
+- **To do, by task:** one group, "GAR/GENDEC", holds both.
+- **Progress bar:** a small plane sits at the front of the bar, pointing right (the way it is going), on the job list cards and inside the job.
+- **Northern Ireland:** flying into or out of Northern Ireland from another country (e.g. LFMN ↔ EGAA) now needs a UK GAR (before, only GB ↔ NI was caught). **Assumption kept:** GB ↔ NI also needs one, as before; NI ↔ NI and GB ↔ GB do not.
+- **Reason for visit** now refreshes as soon as From/To/aircraft change ("Based" when the leg ends at the aircraft's base, else "Short Term Visit"); before, it only caught up when the page was redrawn.
+- **Departure time ticking "Flight plan created/filed" (Pixel):** not reproducible in the code (nothing links the two), so the most likely cause is the Android clock dialog passing its closing tap to the tick box just under the time box. Tick boxes on a leg now ignore a tap within 0.7 s of a time/date being picked. Leaving a box without changing it no longer triggers a save.
+- **Offline on the phone:** added `sw.js` (a service worker). Without it a phone with no signal cannot reopen the page at all. **Upload `sw.js` next to `index.html`.** The page also stores the airport list and PDF libraries for offline use.
+- **Out-of-date script warning:** the list page now shows a banner when the deployed Apps Script is older than the page. The log not loading, "Who are you" not sticking and no Drive backup in the last test were all this: `Code.gs` had been saved/authorised but not deployed as a **New version**.
+
+**Not done / to decide:** legs do not fold (the old test sheet wrongly said they do): say if you want that. Logs in a separate Drive sheet: awaiting your go-ahead.
+
+## 2026.12.07
+
+**Asked for:** no "default" label next to the pilot in the crew list; the pilot (and anyone else) should be freely addable and removable.
+
+**Changed:**
+- The default pilot (chosen in Setup → GAR → "Who are you?") now appears on a leg as an ordinary crew chip, with the same ✕ remove button as anyone else, and no "default" wording. The "Used unless you add someone else" line is gone.
+- Adding someone to the crew now **keeps** the default pilot beside them (before, adding someone replaced him). Remove him with ✕ if he isn't flying.
+- Removing everyone now leaves the leg with **nobody**: he does not come back. (The GAR and GENDEC then say a crew member is needed.)
+- Legs whose crew has never been edited still show the default pilot, and still use him on the GAR files; the first edit to the crew makes the list real.
+- Backend: a leg now stores `crewSet` (true once the crew has been edited), so an empty crew list can mean "nobody". Update `Code.gs` and `index.html` together.
+
+**Not changed:** the "Who are you?" wording in Setup (that's the pilot's own setting, not a label on legs).
+
+**Tests:** `tests/test_list.js` covers showing, adding beside, removing and removing-everyone; `tests/test_backend.js` checks `crewSet` is kept.
+
+## 2026.12.06
+
+**Asked for:** (1) show the airport name next to any ICAO code; (2) no strike-through on ticked items.
+
+**Changed:**
+- **Airport names.** New file `airports.json` (about 100 KB, 4,000 airports and airfields across Europe, the Mediterranean, North Africa and the Middle East, from OurAirports, which is public domain). It sits next to `index.html` and is loaded once, then kept on the phone so names still show with no signal. Names appear: beside the From and To boxes on a leg (updating as you type); in each leg's one-line summary and in the To-do list; and on the GENDEC (in the "Airport in France" box and on the departure and arrival lines, accents removed). An airport not in the list simply shows the code. If `airports.json` is missing, everything works as before.
+- **No strike-through** on completed checklist items or to-do items. A completed item is still slightly greyed so open work stands out; say if you'd rather have no change at all.
+
+**Not changed:** the UK GAR spreadsheet and the calendar entries still carry the ICAO code only (the calendar is written by the backend, which doesn't have the airport list).
+
+**Upload:** `airports.json` goes in the same GitHub folder as `index.html`. Names come from OurAirports (ourairports.com), data released into the public domain; the file can be regenerated from their `airports.csv` when airfields change.
+
+**Tests:** `tests/test_list.js` now checks names beside the boxes, as you type, in the summary and on the GENDEC, and that no strike-through rule remains.
+
 ## 2026.12.05
 
 **Asked for:** (1) rename "French GAR" to "GENDEC"; (2) the UK GAR and GENDEC buttons always available; (3) a separate "Completed flights" section on the landing page, with the top section being "Confirmed upcoming flights".

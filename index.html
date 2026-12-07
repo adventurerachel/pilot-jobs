@@ -98,8 +98,11 @@ body.busy .btn,body.busy .icon{pointer-events:none;opacity:.6}
 .card .meta{font-size:.95rem;color:var(--muted)}
 .snippet{font-size:.95rem;color:var(--muted);margin-top:4px;display:-webkit-box;
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
-.track{height:6px;background:var(--line);border-radius:6px;overflow:hidden;margin:8px 0 4px}
-.track i{display:block;height:100%;background:var(--conf);transition:width .25s}
+.track{position:relative;height:6px;background:var(--line);border-radius:6px;margin:14px 0 4px}
+.track i{display:block;height:100%;background:var(--conf);border-radius:6px;transition:width .25s}
+.track .plane{position:absolute;top:50%;width:18px;height:18px;fill:var(--conf);transition:left .25s,transform .25s;pointer-events:none;filter:drop-shadow(0 0 2px var(--bg))}
+.undobar{display:flex;gap:4px;margin-left:auto}
+.undobar .btn{padding:6px 10px;min-height:36px}
 .alert{background:var(--tent-bg);border:1px solid var(--danger);border-radius:12px;padding:10px 14px;margin:14px 0 4px}
 .alert>b{color:var(--danger)}
 .alert-row{padding:8px 0;border-top:1px solid var(--line);cursor:pointer;display:flex;flex-direction:column;gap:2px;margin-top:6px;min-height:44px;justify-content:center}
@@ -339,9 +342,18 @@ function garNeeds(l) {
   if (!a || !b) return null;
   const isl = j => j === 'NI' || j === 'CI' || j === 'IOM';
   // exactly one end in the UK, or a flight between two different islands / Northern Ireland (Jersey to Northern Ireland, Guernsey to the Isle of Man...)
-  return { uk: (a === 'UK') !== (b === 'UK') || (isl(a) && isl(b) && a !== b), fr: (a === 'FR') !== (b === 'FR') };
+  const ukish = j => j === 'UK' || j === 'NI';      // Northern Ireland is UK territory: flying in from or out to another country needs a UK GAR
+  return { uk: ukish(a) !== ukish(b) || (isl(a) && isl(b) && a !== b) || (ukish(a) && ukish(b) && a !== b), fr: (a === 'FR') !== (b === 'FR') };
 }
 // The crew member used when none is chosen: the pilot picked in Setup > GAR ("I am"), otherwise the first crew member.
+// The crew shown on a leg: whoever has been added or kept, or, on a leg whose crew has never been edited, the default pilot.
+// The first edit (adding or removing anyone) writes that visible list into the leg and sets crewSet, so the default pilot
+// can then be removed like anybody else and does not come back.
+function legCrewIds(l, dir) {
+  if ((l.crewIds || []).length || l.crewSet) return l.crewIds || [];
+  const dc = defaultCrew(dir); return dc ? [dc.id] : [];
+}
+function materialiseCrew(l) { if (!l.crewSet) { l.crewIds = legCrewIds(l, S.dir).slice(); l.crewSet = true; } }
 function defaultCrew(dir) {
   const crew = (dir.people || []).filter(p => p.role === 'crew'), id = dir.garSettings && dir.garSettings.defaultCrewId;
   return crew.find(p => id && p.id === id) || crew[0] || null;
@@ -434,10 +446,14 @@ function deadlineAlerts() {
   })));
   return out.sort((a, b) => a.due - b.due);
 }
+function oldScriptBanner() {
+  if (window.PILOT_MOCK || !S.loaded || S.scriptVersion === APP_VERSION) return '';
+  return '<div class="alert"><b>\u26A0 The Apps Script is out of date' + (S.scriptVersion ? ' (' + esc(S.scriptVersion) + ')' : '') + '</b><div class="small">This page is ' + APP_VERSION + '. Open the script, then Deploy \u2192 Manage deployments \u2192 pencil \u2192 Version: <b>New version</b> \u2192 Deploy. Until then some things (log, Who are you, Drive backup) will not work.</div></div>';
+}
 function alertBanner() {
   const a = deadlineAlerts();
-  if (!a.length) return '';
-  return '<div class="alert"><b>⚠ Deadlines need attention</b>' + a.map(x =>
+  if (!a.length) return oldScriptBanner();
+  return oldScriptBanner() + '<div class="alert"><b>⚠ Deadlines need attention</b>' + a.map(x =>
     '<div class="alert-row" data-act="open" data-id="' + x.job.id + '"><span>' + esc(DNAME[x.kind] + ' · ' + (x.leg.route || 'Leg') + ' · ' + jobTitle(x.job)) +
     '</span><small class="' + x.s.level + '">' + esc(x.s.text) + '</small></div>').join('') + '</div>';
 }
@@ -497,7 +513,7 @@ function driveEnd(f) {
   return en.toISOString().slice(0, 10) !== new Date(st).toISOString().slice(0, 10) ? hm + ' the next day' : hm;
 }
 const fixTravel = f => { f.mode = travelMode(f); f.commercial = f.mode === 'flight'; return f; };
-const CATS = [['chase', 'Chase unpaid invoices'], ['create', 'Flight plans created'], ['plan', 'Flight plans filed'], ['gar', 'GARs submitted'], ['handling', 'Handling, fuel & permits'],
+const CATS = [['chase', 'Chase unpaid invoices'], ['create', 'Flight plans created'], ['plan', 'Flight plans filed'], ['gar', 'GAR/GENDEC'], ['handling', 'Handling, fuel & permits'],
   ['out', 'Book outbound travel'], ['ret', 'Book return travel'], ['checkin', 'Check in for flights'],
   ['stay', 'Book accommodation'], ['after', 'Post-flight tasks']];
 function allChecks(j) {
@@ -574,6 +590,9 @@ function todoHTML() {
   }
   return body;
 }
+// the progress bar: a filled bar with a little plane at the front, pointing the way it is going (right)
+const planePos = pct => 'left:' + pct + '%;transform:translate(-' + pct + '%,-50%) rotate(90deg)';
+const trackHTML = pct => '<i style="width:' + pct + '%"></i><svg class="plane" viewBox="0 0 24 24" aria-hidden="true" style="' + planePos(pct) + '"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>';
 function progress(j) {
   const c = allChecks(j);
   const done = c.filter(x => x.done).length;
@@ -664,11 +683,57 @@ async function busy(fn) {
 }
 
 // ---------- saving ----------
+// ---------- undo ----------
+// Every burst of editing on a job (typing, ticking, deleting a leg...) becomes one undo step. A step is closed after a short quiet
+// spell, and "Undo" puts the whole job back as it was before it. Kept for as long as the page is open.
+const UNDO = {};
+const undoSt = id => UNDO[id] || (UNDO[id] = { past: [], future: [], base: null, timer: null, busy: false });
+const undoKeep = j => JSON.stringify(snap(j));
+const sameJob = (a, b) => JSON.stringify(stable(JSON.parse(a))) === JSON.stringify(stable(JSON.parse(b)));
+function undoWatch(j) { const u = undoSt(j.id); if (u.base === null) u.base = undoKeep(j); }
+function undoNote(id) {
+  const u = undoSt(id); if (u.busy || u.base === null) return;
+  clearTimeout(u.timer); u.timer = setTimeout(() => undoCommit(id), 1200);
+}
+function undoCommit(id) {
+  const u = undoSt(id); clearTimeout(u.timer); u.timer = null;
+  const j = findJob(id); if (!j || u.base === null) return;
+  const cur = undoKeep(j);
+  if (sameJob(cur, u.base)) u.base = cur;       // only the server's bookkeeping moved
+  else { u.past.push(u.base); if (u.past.length > 50) u.past.shift(); u.future = []; u.base = cur; }
+  undoButtons(id);
+}
+const undoBarHTML = id => { const u = undoSt(id); return '<span class="undobar" id="undobar"><button class="btn ghost" data-act="undo" aria-label="Undo" title="Undo the last change" ' + (u.past.length ? '' : 'disabled') + '>\u21B6 Undo</button><button class="btn ghost" data-act="redo" aria-label="Redo" title="Redo" ' + (u.future.length ? '' : 'disabled') + '>\u21B7</button></span>'; };
+function undoButtons(id) {
+  const u = undoSt(id), b = document.getElementById('undobar'); if (!b || S.openId !== id) return;
+  const [a, r] = b.querySelectorAll('button'); if (a) a.disabled = !u.past.length; if (r) r.disabled = !u.future.length;
+}
+// put the job back to a saved copy: the calendar bookkeeping (ids, signatures, the version stamp) stays the current one
+function undoApply(id, text) {
+  const j = findJob(id), u = undoSt(id); if (!j) return;
+  const next = JSON.parse(text), cur = snap(j);
+  Object.keys(next).forEach(k => { if (serverKey(k) && k in cur) next[k] = cur[k]; });
+  ['legs', 'flights', 'stays', 'tasks'].forEach(list => (next[list] || []).forEach(it => {
+    const now = (cur[list] || []).find(x => x.id === it.id);
+    Object.keys(it).forEach(k => { if (serverKey(k) && k !== 'updated') { if (now && k in now) it[k] = now[k]; else delete it[k]; } });
+  }));
+  u.busy = true; replaceJob(j, next); u.busy = false;
+  render(); scheduleSave(id, 250);
+}
+function undoStep(dir) {
+  const id = S.openId, j = id && findJob(id); if (!j || S.conflicts[id]) return;
+  undoCommit(id);
+  const u = undoSt(id), from = dir < 0 ? u.past : u.future, to = dir < 0 ? u.future : u.past;
+  if (!from.length) return;
+  const text = from.pop(); to.push(u.base); u.base = text;
+  u.busy = true; undoApply(id, text); u.busy = false; undoButtons(id);
+}
 function scheduleSave(id, delay) {
   if (id === 'draft') return;            // a new job isn't saved until the person taps Save
   const s = saving[id] || (saving[id] = { timer: null, inflight: false, dirty: false });
   clearTimeout(s.timer);
   stash(id);                             // kept on this device until the server confirms
+  undoNote(id);
   setChip('pending');
   s.timer = setTimeout(() => { s.timer = null; doSave(id); }, delay);
 }
@@ -929,7 +994,7 @@ function card(j) {
     sub = '<div class="small">' + (j.status === 'cancelled' ? 'Cancelled' : 'Completed') + ' ' + fmtDate((j.updated || '').slice(0, 10)) + '</div>';
   } else if (j.status === 'confirmed') {
     const p = progress(j);
-    sub = '<div class="track"><i style="width:' + p.pct + '%"></i></div><div class="small">' + p.done + '/' + p.total + ' done' +
+    sub = '<div class="track">' + trackHTML(p.pct) + '</div><div class="small">' + p.done + '/' + p.total + ' done' +
       (p.next ? ' \u00B7 <b>Next:</b> ' + esc(p.next) : p.total ? ' \u00B7 All done \u2713' : '') + '</div>';
   } else if (j.notes) {
     sub = '<div class="snippet">' + esc(j.notes) + '</div>';
@@ -1055,7 +1120,7 @@ function section(title, items, hint, addAct, addLabel) {
 function checklistHTML(j) {
   const p = progress(j);
   return '<div class="next"><b>Next up</b><span id="nextUp">' + (p.next ? esc(p.next) : 'All done \u2713') + '</span>' +
-      '<div class="track" id="progress"><i style="width:' + p.pct + '%"></i></div><span class="small" id="progText">' + p.done + ' of ' + p.total + ' done</span></div>' +
+      '<div class="track" id="progress">' + trackHTML(p.pct) + '</div><span class="small" id="progText">' + p.done + ' of ' + p.total + ' done</span></div>' +
     section('1 \u00B7 Flights you operate', j.legs.map(legHTML).join(''), 'Add each leg to track creating and filing its flight plan, GAR, handling/fuel/permits.', 'add-leg', '+ Add leg') +
     '<section class="sect"><h3>2 \u00B7 \uD83E\uDDF3 Outbound / return travel</h3>' +
       '<h4 class="sub">Outbound</h4>' + (j.flights.filter(f => f.dir === 'out').map(flightHTML).join('') || '<p class="small">No outbound travel to book.</p>') + '<button class="btn" data-act="add-out">+ Add outbound travel</button>' +
@@ -1070,8 +1135,9 @@ function renderDetail(app) {
   if (!j) { S.openId = null; return render(); }
   const arch = isArchived(j);
   if (arch) return renderArchived(app, j);
+  undoWatch(j);
 
-  const head = '<header class="bar"><button class="btn ghost" data-act="back">\u2190 Jobs</button><span id="chip" class="chip"></span></header>';
+  const head = '<header class="bar"><button class="btn ghost" data-act="back">\u2190 Jobs</button><span id="chip" class="chip"></span>' + undoBarHTML(j.id) + '</header>';
   let actions;
   if (j.status === 'tentative') {
     actions = '<div class="actions"><button class="btn primary" data-act="save-job">Save</button><button class="btn good" data-act="confirm">Confirm job</button>' +
@@ -1191,7 +1257,7 @@ function render() {
 // update labels/progress without re-rendering (keeps keyboard focus while typing)
 function refreshDerived(j) {
   const p = progress(j);
-  const bar = $('#progress i'); if (bar) bar.style.width = p.pct + '%';
+  const tr = $('#progress'); if (tr) tr.innerHTML = trackHTML(p.pct);
   const pt = $('#progText'); if (pt) pt.textContent = p.done + ' of ' + p.total + ' done';
   const nx = $('#nextUp'); if (nx) nx.textContent = p.next || 'All done \u2713';
   document.querySelectorAll('[data-list][data-id]').forEach(el => {
@@ -1209,6 +1275,8 @@ function refreshDerived(j) {
 }
 
 // ---------- events ----------
+let lastPickAt = 0;   // when a time/date box last changed: Android's clock dialog can pass its closing tap to whatever sits underneath
+document.addEventListener('change', e => { const t = e.target; if (t && t.type && /^(time|date|datetime-local)$/.test(t.type)) lastPickAt = Date.now(); }, true);
 function onField(e) {
   const el = e.target;
   if (!el.dataset || !el.dataset.f || !S.openId) return;
@@ -1219,9 +1287,11 @@ function onField(e) {
   if (itemEl) {
     const it = j[itemEl.dataset.list].find(x => x.id === itemEl.dataset.id);
     if (!it) return;
+    if (el.type === 'checkbox' && itemEl.dataset.list === 'legs' && Date.now() - lastPickAt < 700) { el.checked = !!it[el.dataset.f]; return; }   // stray tap-through after a time/date pick: put the box back
     const prevNights = itemEl.dataset.list === 'stays' ? nightsBetween(it.checkIn, it.checkOut) : 0;
     const autoBefore = itemEl.dataset.list === 'legs' || itemEl.dataset.list === 'flights' ? autoJob(j) : null;
     const prevDepart = itemEl.dataset.list === 'flights' ? it.depart : '', prevLegTime = itemEl.dataset.list === 'legs' ? it.time : '';
+    if (e.type === 'change' && el.type !== 'checkbox' && it[el.dataset.f] === val) return;   // leaving a box without changing it: nothing to save (and no layout shift under a tap)
     it[el.dataset.f] = val;
     if (itemEl.dataset.list === 'flights' && el.dataset.f === 'depart' && val && travelMode(it) === 'flight' && (!it.arrive || it.arrive === plusHour(prevDepart))) {
       it.arrive = plusHour(val);                    // a booked flight: arrival starts as one hour after departure (still editable)
@@ -1245,17 +1315,22 @@ function onField(e) {
         const up = String(val).toUpperCase().replace(/[^A-Z]/g, ''); if (up !== val) el.value = up;
         it[f] = up; it.route = joinRoute(it);
         const an = itemEl.querySelector('[data-aname="' + f + '"]'); if (an) an.textContent = airportName(up);
+        refreshReason(itemEl, it);
         if (itemEl.querySelector('[data-gars]')) {     // which GARs are needed depends on the airports: redraw that part
           const holder = itemEl.querySelector('[data-gars]');
           const cbf = (k, label) => '<label class="inline"><input type="checkbox" data-f="' + k + '" ' + (it[k] ? 'checked' : '') + '> ' + label + '</label>';
           holder.innerHTML = garStepsHTML(it, cbf);
         }
       }
-      else if (f === 'aircraftId') { scheduleSave(j.id, 250); refreshDerived(j); render(); return; }
+      else if (f === 'aircraftId') {
+        const idx = j.legs.indexOf(it);               // later legs with no aircraft yet follow this one
+        if (val) for (let k = idx + 1; k < j.legs.length && !j.legs[k].aircraftId; k++) j.legs[k].aircraftId = val;
+        scheduleSave(j.id, 250); refreshDerived(j); render(); return; }
       if (f === 'time' || f === 'arrive') { const ft = itemEl.querySelector('[data-ftime]'); if (ft) ft.textContent = flightTimeText(it); }
     }
     if (autoBefore) { applyAuto(j, autoBefore); setTimeout(refreshClash, 0); }
   } else {
+    if (e.type === 'change' && el.type !== 'checkbox' && j[el.dataset.f] === val) return;
     j[el.dataset.f] = val;
   }
   refreshDerived(j);
@@ -1361,6 +1436,7 @@ const actions = {
   },
   'person-del'(t) {
     const j = findJob(S.openId), l = j && j.legs.find(x => x.id === t.closest('[data-list]').dataset.id); if (!l) return;
+    if (t.dataset.key === 'crewIds') materialiseCrew(l);
     l[t.dataset.key] = (l[t.dataset.key] || []).filter(id => id !== t.dataset.pid); scheduleSave(j.id, 250); render();
   },
   'save-job'() {   // jobs also save themselves as you type; this saves right now and says so
@@ -1417,6 +1493,8 @@ const actions = {
     if (S.openId) await flush(S.openId); S.openId = null; chip = ''; render();
   },
   toggle(t) { UI.open.has(t.dataset.id) ? UI.open.delete(t.dataset.id) : UI.open.add(t.dataset.id); render(); },
+  undo() { undoStep(-1); },
+  redo() { undoStep(1); },
   del(t) {
     const itemEl = t.closest('[data-list]');
     const j = findJob(S.openId), list = itemEl.dataset.list, autoBefore = list === 'legs' || list === 'flights' ? autoJob(j) : null;
@@ -1434,6 +1512,7 @@ const actions = {
   },
   'add-leg'() {   // continues from the previous leg: same day, starting where it ended
     const j = findJob(S.openId), last = j.legs[j.legs.length - 1], l = newLeg(last ? last.date : j.startDate); if (last && last.to) l.from = last.to;
+    if (last && last.aircraftId) l.aircraftId = last.aircraftId;   // same aircraft as the leg before (still editable)
     addItem('legs', l);
   },
   'add-task'() {
@@ -1559,8 +1638,7 @@ function garData(job, leg, dir) {
   const from = (leg.from || '').toUpperCase(), to = (leg.to || '').toUpperCase();
   const ac = (dir.aircraft || []).find(a => a.id === leg.aircraftId);
   const byId = id => (dir.people || []).find(p => p.id === id);
-  let crew = (leg.crewIds || []).map(byId).filter(Boolean);
-  if (!crew.length) { const dc = defaultCrew(dir); crew = dc ? [dc] : []; }       // default: Russell Anthony Whitbread, Pilot/PIC
+  const crew = legCrewIds(leg, dir).map(byId).filter(Boolean);              // the default pilot when the crew has never been edited
   const pax = (leg.paxIds || []).map(byId).filter(Boolean);
   const needs = garNeeds({ from: from, to: to });
   const ukFrom = icaoJur(from) === 'UK', ukTo = icaoJur(to) === 'UK';
@@ -1739,8 +1817,7 @@ function frGarData(job, leg, dir) {
   const from = (leg.from || '').toUpperCase(), to = (leg.to || '').toUpperCase();
   const ac = (dir.aircraft || []).find(a => a.id === leg.aircraftId);
   const byId = id => (dir.people || []).find(p => p.id === id);
-  let crew = (leg.crewIds || []).map(byId).filter(Boolean);
-  if (!crew.length) { const dc = defaultCrew(dir); crew = dc ? [dc] : []; }
+  const crew = legCrewIds(leg, dir).map(byId).filter(Boolean);
   const pax = (leg.paxIds || []).map(byId).filter(Boolean);
   if (!/^[A-Z]{4}$/.test(from) || !/^[A-Z]{4}$/.test(to)) missing.push('From and To airports');
   else if (!garNeeds({ from, to }).fr) warn.push('This flight doesn\u2019t look like it needs a GENDEC (one end in France). Made anyway, as you asked.');
@@ -1885,7 +1962,7 @@ function ensureDir() {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const expiryFlag = iso => { if (!iso) return ''; if (iso < todayISO()) return ' <span class="fpstat late">EXPIRED</span>'; const d = new Date(todayISO() + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 7); return iso <= d.toISOString().slice(0, 10) ? ' <span class="fpstat prompt">EXPIRES WITHIN 7 MONTHS</span>' : ''; };
 const personName = p => (p.forenames ? p.forenames + ' ' : '') + p.surname;
-const APP_VERSION = '2026.12.06';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
+const APP_VERSION = '2026.12.08';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
 async function copyText(s) {
   try { await navigator.clipboard.writeText(s); return true; } catch (e) { /* older browser: fall back below */ }
   try { const ta = document.createElement('textarea'); ta.value = s; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
@@ -1913,6 +1990,9 @@ function flightTimeText(l) {
   return '\u00B7 Flight time ' + [d >= 60 ? Math.floor(d / 60) + 'h' : '', d % 60 ? (d % 60) + 'm' : ''].filter(Boolean).join(' ');
 }
 const REASONS = ['Short Term Visit', 'Based', 'Maintenance', 'Permanent Import', 'Repair'];
+// the options of the "Reason for visit" drop-down; the first (blank) one shows what is picked automatically
+const reasonOptsHTML = l => { const auto = legReason({ to: l.to }, S.dir.aircraft.find(a => a.id === l.aircraftId)); return '<option value="">' + auto + '</option>' + REASONS.filter(r => r !== auto).map(r => '<option' + (l.reason === r ? ' selected' : '') + '>' + r + '</option>').join(''); };
+function refreshReason(itemEl, l) { const sel = itemEl.querySelector('[data-f="reason"]'); if (sel) sel.innerHTML = reasonOptsHTML(l); }
 // Reason for the visit on the GAR: "Based" when the flight ends at the aircraft's base, otherwise "Short Term Visit" – unless the pilot has picked one on the leg.
 const legReason = (l, ac) => REASONS.includes(l.reason) ? l.reason : (ac && ac.base && String(l.to || '').toUpperCase() === String(ac.base).toUpperCase() ? 'Based' : 'Short Term Visit');
 const acLabel = a => a.reg + (a.type ? ' · ' + a.type : '');
@@ -1926,16 +2006,16 @@ function sortedPeople(role, aircraftId) {
 }
 function peopleBlock(l, role) {
   const key = role === 'crew' ? 'crewIds' : 'paxIds', label = role === 'crew' ? 'Crew' : 'Passengers';
-  const chosen = (l[key] || []).map(id => S.dir.people.find(p => p.id === id)).filter(Boolean);
+  const ids = role === 'crew' ? legCrewIds(l, S.dir) : (l[key] || []);
+  const chosen = ids.map(id => S.dir.people.find(p => p.id === id)).filter(Boolean);
   const { regulars, others } = sortedPeople(role === 'crew' ? 'crew' : 'passenger', l.aircraftId);
   const ac = S.dir.aircraft.find(a => a.id === l.aircraftId);
-  const optsFor = list => list.filter(p => !(l[key] || []).includes(p.id)).map(p => '<option value="' + p.id + '">' + esc(personName(p)) + '</option>').join('');
+  const optsFor = list => list.filter(p => !ids.includes(p.id)).map(p => '<option value="' + p.id + '">' + esc(personName(p)) + '</option>').join('');
   const r = optsFor(regulars), o = optsFor(others);
   const chips = chosen.map(p => '<span class="pchip' + (p.tdExpiry && l.date && p.tdExpiry < l.date ? ' bad' : '') + '">' + esc(personName(p)) +
     '<button class="icon xs" data-act="person-del" data-key="' + key + '" data-pid="' + p.id + '" aria-label="Remove ' + esc(personName(p)) + '">✕</button></span>').join('');
   return '<div class="peopleblock"><b>' + label + ' <span class="small">(' + chosen.length + ')</span></b>' +
-    '<div class="chips">' + (chips || (role === 'crew' && defaultCrew(S.dir) ? '<span class="pchip">' + esc(personName(defaultCrew(S.dir))) + ' <span class="small">(Pilot/PIC, default)</span></span>' : '<span class="small">None added</span>')) + '</div>' +
-    (role === 'crew' && !chosen.length && defaultCrew(S.dir) ? '<p class="small">Used unless you add someone else.</p>' : '') +
+    '<div class="chips">' + (chips || '<span class="small">None added</span>') + '</div>' +
     ((r || o) ? '<select data-addperson="' + key + '" aria-label="Add ' + label.toLowerCase() + '"><option value="">+ Add ' + label.toLowerCase().replace(/s$/, '') + '…</option>' +
       (r ? '<optgroup label="Regulars' + (ac ? ' on ' + esc(ac.reg) : '') + '">' + r + '</optgroup>' : '') +
       (o ? '<optgroup label="' + (r ? 'Everyone else' : 'People') + '">' + o + '</optgroup>' : '') + '</select>' : '<span class="small">' + (chosen.length ? '' : 'No ' + label.toLowerCase() + ' saved yet – add them under People &amp; aircraft.') + '</span>') + '</div>';
@@ -1947,7 +2027,7 @@ function garBox(job, l) {
   return '<div class="garbox"><b>GAR details</b>' +
     '<div class="grid2"><label class="fld"><span>Aircraft</span><select data-f="aircraftId">' + acOpts + '</select></label>' +
     fld('Arrival time (UTC) <b class="ftime" data-ftime>' + flightTimeText(l) + '</b>', 'data-f="arrive"', l.arrive, 'time') + '</div>' +
-    '<label class="fld"><span>Reason for visit (on the GAR)</span><select data-f="reason">' + (() => { const auto = legReason({ to: l.to }, S.dir.aircraft.find(a => a.id === l.aircraftId)); return '<option value="">' + auto + '</option>' + REASONS.filter(r => r !== auto).map(r => '<option' + (l.reason === r ? ' selected' : '') + '>' + r + '</option>').join(''); })() + '</select></label>' +
+    '<label class="fld"><span>Reason for visit (on the GAR)</span><select data-f="reason">' + reasonOptsHTML(l) + '</select></label>' +
     ((() => { const ac = S.dir.aircraft.find(a => a.id === l.aircraftId); return ac && !ac.base ? '<p class="small">Add this aircraft’s base (Setup → Aircraft) so “Based” is picked automatically (until then it is Short Term Visit).</p>' : ''; })()) +
     ((() => { const ac = S.dir.aircraft.find(a => a.id === l.aircraftId); if (!ac) return ''; const op = operatorOf(S.dir, ac);
       return op ? '<p class="small">Owner / operator on the GAR: <b>' + esc(op) + '</b></p>' : '<p class="small warn">No owner / operator for this aircraft – open Setup → Aircraft, pick its client and save.</p>'; })()) +
@@ -2603,12 +2683,12 @@ async function importGo() {
   S.imp = null; S.openId = null; S.tab = 'active'; render();
   toast('Imported ' + done + ' job' + (done === 1 ? '' : 's') + ' – confirmed ones are on your calendar', '');
 }
-if (window.PILOT_MOCK) window.PILOT_TEST = { airportName, routeNamed, lastLegEnd, isFlown, mergeJob, compact, same, getQueue, stash, S, doSave, syncNow, net, bases, scheduleSave, saving, load, renderConflict, clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, APP_VERSION, logLines, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
+if (window.PILOT_MOCK) window.PILOT_TEST = { UNDO, garNeeds, legCrewIds, airportName, routeNamed, lastLegEnd, isFlown, mergeJob, compact, same, getQueue, stash, S, doSave, syncNow, net, bases, scheduleSave, saving, load, renderConflict, clashesFor, spanOf, parseGarPeople, splitDelimited, newInvoiceFor, invTotal, fillInvoiceXlsx, invoiceXlsxData, ordinalDate, addressLines, workDays, chaseItems, invState, parseImport, cellDate, cellTime, importFile, garData, fillGarXlsx, sortedPeople, garNeeds, APP_VERSION, logLines, bytesToB64, invoiceAircraft, flightTimeText, plusHourT, defaultCrew, legReason, kgToLb, lbToKg, weightText, operatorOf, frGarData, buildFrenchGarPdf, localDT, defaultCrew, garSteps, legRule, legStatus, icaoJur, autoJob, suggestRef, plusHour };   // lets the automated tests reach the import helpers
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.addperson && el.value && S.openId) {            // add a crew member / passenger to a leg
     const j = findJob(S.openId), li = el.closest('[data-list]'), l = j && li && j.legs.find(x => x.id === li.dataset.id);
-    if (l) { const k = el.dataset.addperson; l[k] = (l[k] || []).concat(el.value); scheduleSave(j.id, 250); render(); }
+    if (l) { const k = el.dataset.addperson; if (k === 'crewIds') materialiseCrew(l); l[k] = (l[k] || []).concat(el.value); scheduleSave(j.id, 250); render(); }
     return;
   }
   if (el.id === 'impFile' && el.files && el.files[0]) importFile(el.files[0]);
@@ -2629,6 +2709,7 @@ async function load(fromConnect) {
     S.active = r.active; S.archive = r.archive; S.appUrl = r.appUrl; S.invoices = r.invoices || [];
     S.active.concat(S.archive).forEach(j => { (j.legs || []).forEach(splitLeg); (j.flights || []).forEach(fixTravel); bases[j.id] = JSON.stringify(j); });
     S.calendarName = r.calendarName; S.reminders = r.reminderMinutes; S.colours = r.colours;
+    S.scriptVersion = r.version || '';
     S.offlineCopy = ''; S.conflicts = {};
     try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: new Date().toISOString(), active: S.active, appUrl: S.appUrl, calendarName: S.calendarName, reminders: S.reminders, colours: S.colours })); } catch (e2) { /* no copy kept */ }
     if (net.offline) setOffline(false);
@@ -2671,6 +2752,8 @@ function useCachedCopy() {
 render();
 load();
 loadAirports();
+// lets the page open with no signal (sw.js sits next to index.html)
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.PILOT_MOCK) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
 </body>

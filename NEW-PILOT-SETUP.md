@@ -2,7 +2,7 @@
 
 Takes about 30 minutes. The pilot uses **their own** Google account, so their data stays theirs.
 
-1. **Copy the files.** Create a new GitHub repo (or fork) with `index.html`, `README.md`, and the two templates (`GAR_Template.xlsx`, `invoice-template.xlsx`). Turn on GitHub Pages.
+1. **Copy the files.** Create a new GitHub repo (or fork) with `index.html`, `sw.js` (offline), `airports.json` (airport names), `README.md`, and the two templates (`GAR_Template.xlsx`, `invoice-template.xlsx`). Turn on GitHub Pages.
 2. **Create the backend.** In the pilot's Google account: new Google Sheet, Extensions → Apps Script, paste `Code.gs` and `appsscript.json`.
 3. **Set properties.** Project Settings → Script properties: `API_PASSCODE` (pilot chooses). `CALENDAR_ID` and `DRIVE_ROOT_ID` are optional (blank = the script creates them).
 4. **Authorise.** Run `authoriseDrive` once and approve the permissions.
