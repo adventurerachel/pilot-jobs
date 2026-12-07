@@ -15,3 +15,5 @@ What it covers: the calendar holds only flight legs, travel and accommodation (n
 `test_list.js` tests the landing page sections (upcoming / tentative / completed, and the rule for when a job counts as flown) and that both GAR buttons show on every leg. Run it the same way; it ends with `ALL LIST TESTS PASSED`.
 
 Not covered yet: the rest of the page (`index.html`). Those checks were lost when my working environment was reset and need rebuilding; until then the manual test sheets in `uat/` are the safety net.
+
+- `test_features.js` (browser): aircraft carried to next leg, undo/redo, GAR/GENDEC group, progress-bar plane, reason-for-visit refresh, Northern Ireland rule, tap-through guard. Run with `NODE_PATH=/opt/npm-tools/node_modules node tests/test_features.js`.
