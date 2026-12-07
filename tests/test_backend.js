@@ -132,8 +132,10 @@ const cj = call('createJob', [{ title: 'Conflict job', status: 'tentative', note
 const first = call('saveJob', [Object.assign({}, cj, { notes: 'first device' })]).result; assert.ok(!first.conflict, 'a save from the current version goes through');
 const stale = call('saveJob', [Object.assign({}, cj, { notes: 'second device' })]).result;
 assert.strictEqual(stale.conflict, true, 'a save from an old version is refused'); assert.strictEqual(stale.server.notes, 'first device', 'the stored job is returned'); assert.strictEqual(stale.server.updated, first.updated);
-assert.strictEqual(call('saveJob', [Object.assign({}, stale.server, { notes: 'merged' })]).result.notes, 'merged', 'a save from the returned version goes through');
+const mergedJob = call('saveJob', [Object.assign({}, stale.server, { notes: 'merged' })]).result; assert.strictEqual(mergedJob.notes, 'merged', 'a save from the returned version goes through');
 assert.ok(getLog(500).rows.some(r => r[2] === 'conflict'), 'conflict logged');
+const cs = call('saveJob', [Object.assign({}, mergedJob, { legs: [{ id: 'lc1', from: 'EGKB', to: 'LFMN', date: '2026-12-12', time: '10:00', crewIds: [], crewSet: true }] })]).result;
+assert.strictEqual(cs.legs[0].crewSet, true, 'crewSet kept (an empty crew list means nobody)'); assert.deepStrictEqual(cs.legs[0].crewIds, []);
 call('logClientError', ['TypeError: x is undefined @2026.12.01']); assert.ok(getLog(500).rows.some(r => r[2] === 'page error' && r[4].includes('TypeError')), 'page errors logged');
 assert.ok(!JSON.stringify(getLog(500).rows).includes('Passport'), 'no personal details');
 const gs = call('saveGarSettings', [{ contact: 'c', address: 'a', defaultCrewId: 'p123' }]); assert.ok(gs.ok, JSON.stringify(gs)); assert.strictEqual(call('getDirectory', []).result.garSettings.defaultCrewId, 'p123', 'default crew setting saved');
@@ -149,6 +151,11 @@ assert.strictEqual(driveFiles.filter(f => !f.trashed).length, 1, 'same name is r
 saveToDrive({ prefix: 'Invoice_DW310326', ext: 'pdf', base64: Buffer.from('x').toString('base64'), aircraft: '', date: '2026-03-31' });
 assert.ok(driveFiles.some(f => f.path.endsWith('No aircraft/2026-03') && f.name === '2026-03-31_Invoice_DW310326.pdf' && !f.trashed));
 assert.throws(() => saveToDrive({ prefix: 'x', ext: 'exe', base64: 'AA==' }), /xlsx/);
+// --- Northern Ireland counts as UK territory: flying in from or out to another country needs a UK GAR
+(() => { const g = (a, b) => garNeeds_({ from: a, to: b });
+  assert.strictEqual(g('LFMN', 'EGAA').uk, true, 'into NI from abroad'); assert.strictEqual(g('EGAA', 'LFMN').uk, true, 'out of NI');
+  assert.strictEqual(g('EGKB', 'EGAA').uk, true, 'GB to NI'); assert.strictEqual(g('EGAA', 'EGAC').uk, false, 'within NI'); assert.strictEqual(g('EGKB', 'EGLL').uk, false);
+  assert.strictEqual(getAll().version, VERSION, 'getAll reports the script version'); })();
 
 'ALL BACKEND TESTS PASSED';
 `;
