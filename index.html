@@ -447,7 +447,7 @@ function deadlineAlerts() {
   return out.sort((a, b) => a.due - b.due);
 }
 function oldScriptBanner() {
-  if (window.PILOT_MOCK || !S.loaded || S.scriptVersion === APP_VERSION) return '';
+  if (window.PILOT_MOCK || !S.loaded || S.offlineCopy || S.scriptVersion === APP_VERSION) return '';   // offline: the script's version is unknown
   return '<div class="alert"><b>\u26A0 The Apps Script is out of date' + (S.scriptVersion ? ' (' + esc(S.scriptVersion) + ')' : '') + '</b><div class="small">This page is ' + APP_VERSION + '. Open the script, then Deploy \u2192 Manage deployments \u2192 pencil \u2192 Version: <b>New version</b> \u2192 Deploy. Until then some things (log, Who are you, Drive backup) will not work.</div></div>';
 }
 function alertBanner() {
@@ -513,9 +513,9 @@ function driveEnd(f) {
   return en.toISOString().slice(0, 10) !== new Date(st).toISOString().slice(0, 10) ? hm + ' the next day' : hm;
 }
 const fixTravel = f => { f.mode = travelMode(f); f.commercial = f.mode === 'flight'; return f; };
-const CATS = [['chase', 'Chase unpaid invoices'], ['create', 'Flight plans created'], ['plan', 'Flight plans filed'], ['gar', 'GAR/GENDEC'], ['handling', 'Handling, fuel & permits'],
-  ['out', 'Book outbound travel'], ['ret', 'Book return travel'], ['checkin', 'Check in for flights'],
-  ['stay', 'Book accommodation'], ['after', 'Post-flight tasks']];
+const CATS = [['chase', 'Chase unpaid invoices'], ['create', 'Flight plans to create'], ['plan', 'Flight plans to file'], ['gar', 'GAR/GENDEC'], ['handling', 'Handling, fuel & permits'],
+  ['travel', 'Travel'], ['checkin', 'Flight check in'],
+  ['stay', 'Accommodation'], ['after', 'Post-flight tasks']];
 function allChecks(j) {
   const out = [];
   j.flights.forEach(fixTravel);
@@ -534,10 +534,10 @@ function allChecks(j) {
   });
   const noun = f => ({ flight: 'flight', train: 'train' }[f.mode] || 'travel');
   j.flights.filter(f => f.dir === 'out' && f.mode !== 'car').forEach(f =>
-    out.push({ cat: 'out', icon: MODE_ICON[f.mode], label: 'Book outbound ' + noun(f) + (f.route ? ' (' + f.route + ')' : ''), detail: f.route, done: f.booked,
+    out.push({ cat: 'travel', icon: MODE_ICON[f.mode], label: 'Book outbound ' + noun(f) + (f.route ? ' (' + f.route + ')' : ''), detail: f.route, done: f.booked,
       list: 'flights', id: f.id, field: 'booked', date: day(f.depart) || start }));
   j.flights.filter(f => f.dir === 'return' && f.mode !== 'car').forEach(f =>
-    out.push({ cat: 'ret', icon: MODE_ICON[f.mode], label: 'Book return ' + noun(f) + (f.route ? ' (' + f.route + ')' : ''), detail: f.route, done: f.booked,
+    out.push({ cat: 'travel', icon: MODE_ICON[f.mode], label: 'Book return ' + noun(f) + (f.route ? ' (' + f.route + ')' : ''), detail: f.route, done: f.booked,
       list: 'flights', id: f.id, field: 'booked', date: day(f.depart) || end }));
   ['out', 'return'].forEach(dir => j.flights.filter(f => f.dir === dir && f.commercial).forEach(f =>
     out.push({ cat: 'checkin', icon: MODE_ICON.flight, label: 'Check in for ' + (dir === 'out' ? 'outbound' : 'return') + ' flight' + (f.route ? ' (' + f.route + ')' : ''),
@@ -1173,11 +1173,11 @@ function newDraft() {
 function seedDraft(j) {            // the starting checklist for a confirmed job (same as the server's)
   if (j.seeded) return;
   j.seeded = true;
-  j.flights = [newFlight('out'), newFlight('return')];
-  j.stays = [{ id: uid(), location: '', checkIn: j.startDate, checkOut: outFor(j.startDate, j.endDate), ref: '', booked: false }];
-  j.legs = [newLeg(j.startDate)];
-  j.tasks = POST_FLIGHT_TASKS();
-  UI.open.add(j.flights[0].id); UI.open.add(j.stays[0].id);
+  // each part is filled in only if it is empty (as on the server), so legs entered before ticking "Confirmed flight" are kept
+  if (!j.flights.length) { j.flights = [newFlight('out'), newFlight('return')]; UI.open.add(j.flights[0].id); }
+  if (!j.stays.length) { j.stays = [{ id: uid(), location: '', checkIn: j.startDate, checkOut: outFor(j.startDate, j.endDate), ref: '', booked: false }]; UI.open.add(j.stays[0].id); }
+  if (!j.legs.length) j.legs = [newLeg(j.startDate)];
+  if (!j.tasks.length) j.tasks = POST_FLIGHT_TASKS();
 }
 const draftDirty = j => ['title', 'notes', 'location', 'startDate', 'endDate', 'startTime', 'endTime'].some(k => j[k]);
 
@@ -1773,7 +1773,9 @@ async function fillInvoiceXlsx(templateBuf, d, JSZipLib) {
     return row;
   });
   sum = Math.round(sum * 100) / 100;
-  const tailXml = tail.map(r => shift(r, extra)).join('').replace(/(<c r="D\d+"[^>]*>\s*<f>[^<]*<\/f>\s*<v>)[^<]*(<\/v>)/, '$1' + sum + '$2');
+  const tailXml = tail.map(r => shift(r, extra)).join('')
+    // the total is written as a plain SUM: Google Sheets shows #ERROR! for some Excel table formulas
+    .replace(/(<c r="D\d+"[^>]*>)\s*(?:<f[^>]*\/>|<f[^>]*>[^<]*<\/f>)\s*<v>[^<]*<\/v>/, (m0, c) => c.replace(/\s+t="[^"]*"/, '') + '<f>SUM(D15:D' + (15 + extra) + ')</f><v>' + sum + '</v>');
   sheet = sheet.slice(0, bodyStart) + head.join('') + dataRows.join('') + tailXml + sheet.slice(bodyEnd);
   sheet = sheet.replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="B1:D' + (25 + extra) + '"/>');
   table = table.replace(/ref="B14:D16"/, 'ref="B14:D' + (16 + extra) + '"').replace(/<autoFilter ref="B14:D15"/, '<autoFilter ref="B14:D' + (15 + extra) + '"');
@@ -1962,7 +1964,7 @@ function ensureDir() {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const expiryFlag = iso => { if (!iso) return ''; if (iso < todayISO()) return ' <span class="fpstat late">EXPIRED</span>'; const d = new Date(todayISO() + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 7); return iso <= d.toISOString().slice(0, 10) ? ' <span class="fpstat prompt">EXPIRES WITHIN 7 MONTHS</span>' : ''; };
 const personName = p => (p.forenames ? p.forenames + ' ' : '') + p.surname;
-const APP_VERSION = '2026.12.08';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
+const APP_VERSION = '2026.12.09';   // keep in step with VERSION in Code.gs: a mismatch means one of the two files wasn't updated
 async function copyText(s) {
   try { await navigator.clipboard.writeText(s); return true; } catch (e) { /* older browser: fall back below */ }
   try { const ta = document.createElement('textarea'); ta.value = s; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
@@ -2083,6 +2085,7 @@ function renderDir(app) {
     body = '<p class="small">What the app has done, newest first: every save, and every calendar event made, changed or removed, with the exact times sent to Google Calendar. If something looks wrong, tap <b>Copy for support</b> and paste it to Claude.</p>' +
       '<p class="small">Page version <b>' + APP_VERSION + '</b>' + (L && L.version ? ' · Script version <b>' + esc(L.version) + '</b>' + (L.version !== APP_VERSION ? ' <span class="warn">– these differ: update both Code.gs and index.html</span>' : '') : '') + '</p>' +
       '<div class="actions"><button class="btn primary" data-act="log-copy">Copy for support</button><button class="btn" data-act="log-refresh">Refresh</button></div>' +
+      (L && /^https:\/\//.test(L.url || '') ? '<p class="small"><a href="' + esc(L.url) + '" target="_blank" rel="noopener">Open the log spreadsheet</a>. It is in the Drive folder <b>Pilot Jobs - logs (shareable)</b>.</p>' : '') +
       (!L ? '<p class="small">Loading…</p>' : L.error ? '<p class="fpstat late">' + esc(L.error) + '</p>' : !L.rows.length ? '<div class="empty">Nothing logged yet.</div>' :
         L.rows.slice(0, 150).map(r => '<div class="logrow' + (/ERROR|error/.test(r[2]) ? ' bad' : '') + '"><div class="small"><b>' + esc(r[0]) + '</b> · ' + esc(r[2]) + (r[3] ? ' · ' + esc(r[3]) : '') + '</div><div>' + esc(r[4]) + '</div></div>').join(''));
   } else {
@@ -2211,7 +2214,9 @@ function autoJob(j) {
 function applyAuto(j, before) {
   const after = autoJob(j);
   ['location', 'startDate', 'endDate'].forEach(f => {
-    if (!after[f] || after[f] === j[f] || (j[f] && j[f] !== before[f])) return;
+    // A route that is only airport codes (e.g. EGKB - LFMN) is replaced when the legs' route changes. Anything with other words is left alone.
+    const codes = f === 'location' && after[f] !== before[f] && /^\s*[A-Z]{4}(\s*(-|>|\u2192|\bTO\b)\s*[A-Z]{4})+\s*$/i.test(j[f] || '');
+    if (!after[f] || after[f] === j[f] || (j[f] && j[f] !== before[f] && !codes)) return;
     j[f] = after[f];
     const inp = document.querySelector('[data-f="' + f + '"]'); if (inp && !inp.closest('[data-list]')) inp.value = after[f];
     if (f !== 'location') dateEdited.add(j.id);
