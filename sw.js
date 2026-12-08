@@ -1,7 +1,7 @@
 // Pilot Jobs service worker: lets the page open with no signal (an airfield with poor coverage).
 // It only stores the page itself, the airport list, the icons and the PDF/zip libraries. Nothing from your Apps Script is stored
 // here: jobs are kept by the page (see "offline" in the README) and sent when the signal returns.
-const CACHE = 'pilotjobs-shell-2026.12.08';
+const CACHE = 'pilotjobs-shell-2026.12.09';
 const SHELL = ['./', 'index.html', 'airports.json', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png'];
 
 self.addEventListener('install', e => {

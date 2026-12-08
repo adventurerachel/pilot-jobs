@@ -77,7 +77,7 @@ const JOB_HEADERS_ = ['id', 'status', 'title', 'start', 'end', 'updated / archiv
 // or removed (with the exact start / end sent to Google Calendar), is written there, newest last, one write per request.
 // It holds ids and titles, never passport or other personal details. The oldest rows are trimmed.
 // ---------------------------------------------------------------------------
-const VERSION = '2026.12.08';
+const VERSION = '2026.12.09';
 const LOG_MAX_ROWS = 2000;
 const LOG_HEADERS_ = ['Time (London)', 'Version', 'Action', 'Job', 'Detail'];
 const LOG_BUFFER_ = [];
@@ -90,26 +90,61 @@ function logCal_(verb, kind, job, title, start, end, allDay) {
   const t = function (d) { return d ? Utilities.formatDate(new Date(d), 'Europe/London', 'yyyy-MM-dd HH:mm') : ''; };
   log_('calendar ' + verb, job, kind + ' | ' + title + ' | ' + (allDay ? 'all-day ' : '') + t(start) + (end ? ' to ' + t(end) : '') + ' (London time)');
 }
+// The log has its own spreadsheet, in its own Drive folder, so that folder can be shared for support without sharing any data.
+const LOG_FOLDER_NAME = 'Pilot Jobs - logs (shareable)';
+let LOG_SHEET_ = null;
+function openLog_() {
+  const id = PropertiesService.getScriptProperties().getProperty('LOG_SHEET_ID');
+  if (!id) return null;
+  try { const ss = SpreadsheetApp.openById(id); return ss.getSheetByName('Log'); } catch (e) { return null; }
+}
+function logSheet_() {
+  if (LOG_SHEET_) return LOG_SHEET_;
+  LOG_SHEET_ = openLog_() || withLock_(function () { return openLog_() || createLog_(); });
+  return LOG_SHEET_;
+}
+function createLog_() {
+  const ss = SpreadsheetApp.create('Pilot Jobs - log');
+  const sh = ss.getSheets()[0].setName('Log');
+  sh.getRange(1, 1, sh.getMaxRows(), LOG_HEADERS_.length).setNumberFormat('@');
+  sh.getRange(1, 1, 1, LOG_HEADERS_.length).setValues([LOG_HEADERS_]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  try {
+    const it = DriveApp.getFoldersByName(LOG_FOLDER_NAME);
+    DriveApp.getFileById(ss.getId()).moveTo(it.hasNext() ? it.next() : DriveApp.createFolder(LOG_FOLDER_NAME));
+  } catch (e) { console.error('log folder: ' + e); }
+  // rows from the old Log tab of the data spreadsheet come across, then that tab is removed
+  const old = ss_().getSheetByName('Log');
+  if (old) {
+    const last = old.getLastRow();
+    if (last > 1) {
+      const rows = old.getRange(2, 1, last - 1, LOG_HEADERS_.length).getValues().map(function (r) { return r.map(cell_); });
+      sh.getRange(2, 1, rows.length, LOG_HEADERS_.length).setValues(rows);
+    }
+  }
+  PropertiesService.getScriptProperties().setProperty('LOG_SHEET_ID', ss.getId());
+  if (old) ss_().deleteSheet(old);
+  return sh;
+}
 function flushLog_() {
   if (!LOG_BUFFER_.length) return;
-  const rows = LOG_BUFFER_.splice(0, LOG_BUFFER_.length);
+  const rows = LOG_BUFFER_.splice(0, LOG_BUFFER_.length).map(function (r) { return r.map(cell_); });
   try {
-    const ss = ss_();
-    let sh = ss.getSheetByName('Log');
-    if (!sh) { sh = ss.insertSheet('Log'); sh.getRange(1, 1, 1, LOG_HEADERS_.length).setValues([LOG_HEADERS_]).setFontWeight('bold'); sh.setFrozenRows(1); }
+    const sh = logSheet_();
     const last = sh.getLastRow();
     sh.getRange(last + 1, 1, rows.length, LOG_HEADERS_.length).setValues(rows);
     if (last + rows.length > LOG_MAX_ROWS + 200) sh.deleteRows(2, last + rows.length - LOG_MAX_ROWS);
   } catch (e) { console.error('log failed: ' + e); }   // logging must never break the app
 }
-/** The latest log rows, newest first. */
+/** The latest log rows, newest first, and the address of the log spreadsheet. */
 function getLog(n) {
-  const sh = ss_().getSheetByName('Log');
+  const sh = logSheet_();
+  const url = sh.getParent().getUrl();
   const count = Math.max(1, Math.min(500, parseInt(n, 10) || 150));
-  if (!sh || sh.getLastRow() < 2) return { version: VERSION, rows: [] };
+  if (sh.getLastRow() < 2) return { version: VERSION, url: url, rows: [] };
   const last = sh.getLastRow(), first = Math.max(2, last - count + 1);
   const vals = sh.getRange(first, 1, last - first + 1, LOG_HEADERS_.length).getValues();
-  return { version: VERSION, rows: vals.reverse().map(function (r) { return r.map(String); }) };
+  return { version: VERSION, url: url, rows: vals.reverse().map(function (r) { return r.map(String); }) };
 }
 /** Errors reported by the page itself. */
 function logClientError(msg) { log_('page error', '', String(msg || '').slice(0, 500)); return true; }
@@ -244,6 +279,10 @@ function setup() {
 // ---------------------------------------------------------------------------
 
 function getAll() {
+  // after an update, move passport details out of the data spreadsheet straight away (a failure is logged and tried again)
+  if (ss_().getSheetByName('People')) {
+    try { withLock_(function () { peopleSheet_(); }); } catch (e) { log_('people move FAILED', '', String(e && e.message || e)); }
+  }
   return {
     version: VERSION,                    // the page compares this with its own, to warn when the script was not redeployed
     active: readSheet_(jobsSheet_()),
@@ -1087,13 +1126,69 @@ function removeRow_(sh, id) {
 // People (crew and passengers), aircraft and GAR settings
 // ---------------------------------------------------------------------------
 // Kept in two extra tabs of the same "Pilot Jobs - data" spreadsheet in the pilot's own Google account:
-//   People   - one row per person, the details in a JSON cell (passport data, so keep that spreadsheet private)
 //   Aircraft - one row per aircraft
+// People are NOT in that spreadsheet: they hold passport data, so they have their own private one, "Pilot Jobs - people (private)".
 // The GAR contact/address that applies to every flight lives in a script property.
 // They are only sent to the page when it asks (getDirectory), not with every job load.
 
 const PEOPLE_HEADERS_ = ['id', 'name', 'role', 'data (json)'];
 const AIRCRAFT_HEADERS_ = ['id', 'registration', 'type', 'data (json)'];
+
+/**
+ * The People tab of the private spreadsheet. If the data spreadsheet still has a People tab (versions before 2026.12.09),
+ * everyone is copied across, the copy is checked row by row, and only then is the old tab deleted.
+ * Call it inside withLock_.
+ */
+function peopleSheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('PEOPLE_SHEET_ID');
+  let ss;
+  // if the saved spreadsheet can't be opened this throws: never silently start a new, empty one
+  if (id) ss = SpreadsheetApp.openById(id);
+  else {
+    ss = SpreadsheetApp.create('Pilot Jobs - people (private)');
+    ss.getSheets()[0].setName('People');
+    props.setProperty('PEOPLE_SHEET_ID', ss.getId());
+  }
+  const sh = ss.getSheetByName('People');
+  if (!sh) throw new Error('The People tab is missing from "Pilot Jobs - people (private)".');
+  if (sh.getLastRow() < 1) {
+    sh.getRange(1, 1, sh.getMaxRows(), 4).setNumberFormat('@');
+    sh.getRange(1, 1, 1, 4).setValues([PEOPLE_HEADERS_]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  const old = ss_().getSheetByName('People');
+  if (old) movePeople_(old, sh);
+  return sh;
+}
+function peopleRows_(sh) {
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, 4).getValues().filter(function (r) { return r.join('') !== ''; });
+}
+function movePeople_(old, sh) {
+  const from = peopleRows_(old);
+  const have = {};
+  peopleRows_(sh).forEach(function (r) { have[String(r[0])] = true; });
+  const add = from.filter(function (r) { return !have[String(r[0])]; })
+    .map(function (r) { return [String(r[0]), cell_(r[1]), cell_(r[2]), String(r[3])]; });
+  if (add.length) {
+    const start = sh.getLastRow() + 1;
+    sh.getRange(start, 1, add.length, 4).setNumberFormat('@').setValues(add);
+    SpreadsheetApp.flush();
+  }
+  const now = {};
+  peopleRows_(sh).forEach(function (r) { now[String(r[0])] = String(r[3]); });
+  const added = {};
+  add.forEach(function (r) { added[r[0]] = r[3]; });
+  const bad = from.filter(function (r) {
+    const k = String(r[0]);
+    return !(k in now) || (k in added && now[k] !== added[k]);
+  });
+  if (bad.length) throw new Error('Moving people to the private spreadsheet failed its check; nothing was deleted.');
+  ss_().deleteSheet(old);
+  log_('people moved', '', from.length + ' record(s) are now in the private spreadsheet; the old tab was deleted');
+}
 
 function recordsSheet_(name, headers) {
   const ss = ss_();
@@ -1131,7 +1226,7 @@ function garSettings_() {
 
 function getDirectory() {
   return {
-    people: readRecords_(recordsSheet_('People', PEOPLE_HEADERS_)),
+    people: withLock_(function () { return readRecords_(peopleSheet_()); }),
     aircraft: readRecords_(recordsSheet_('Aircraft', AIRCRAFT_HEADERS_)),
     garSettings: garSettings_(),
     clients: readRecords_(recordsSheet_('Clients', CLIENT_HEADERS_)),
@@ -1168,7 +1263,7 @@ function savePerson(input) {
   return withLock_(function () {
     const p = normalisePerson_(input);
     if (!p.surname) throw new Error('A surname is needed.');
-    saveRecord_(recordsSheet_('People', PEOPLE_HEADERS_), p, p.surname + ', ' + p.forenames, p.role);
+    saveRecord_(peopleSheet_(), p, p.surname + ', ' + p.forenames, p.role);
     return p;
   });
 }
@@ -1182,7 +1277,7 @@ function importPeople(list) {
   return withLock_(function () {
     if (!Array.isArray(list)) throw new Error('Nothing to import.');
     if (list.length > 300) throw new Error('That is too many people at once (limit 300).');
-    const sh = recordsSheet_('People', PEOPLE_HEADERS_);
+    const sh = peopleSheet_();
     const have = readRecords_(sh);
     const keyOf = function (p) { return p.tdNumber ? 'N' + p.tdNumber : 'P' + [p.surname, p.forenames, p.dob].join('|').toUpperCase(); };
     const byKey = {};
@@ -1211,7 +1306,7 @@ function importPeople(list) {
 function deletePerson(id) {
   return withLock_(function () {
     id = String(id || '');
-    removeRow_(recordsSheet_('People', PEOPLE_HEADERS_), id);
+    removeRow_(peopleSheet_(), id);
     // legs that still list this person simply skip them: the page ignores ids it can't find
     return { ok: true };
   });
